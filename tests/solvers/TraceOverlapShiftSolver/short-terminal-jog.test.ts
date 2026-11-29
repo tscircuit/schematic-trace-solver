@@ -19,8 +19,11 @@ test("separates a short terminal segment from a straight trace without overshoot
     mspPairId: "trace-short-stub",
     dcConnNetId: "net-a",
     globalConnNetId: "net-a",
-    pins: [],
-    pinIds: [],
+    pins: [
+      { pinId: "pin-a1", x: 0, y: 0, chipId: "U1" },
+      { pinId: "pin-a2", x: 0.5, y: 0.08, chipId: "U2" },
+    ],
+    pinIds: ["pin-a1", "pin-a2"],
     mspConnectionPairIds: ["trace-short-stub"],
     tracePath: [
       { x: 0, y: 0 },
@@ -32,8 +35,11 @@ test("separates a short terminal segment from a straight trace without overshoot
     mspPairId: "trace-straight",
     dcConnNetId: "net-b",
     globalConnNetId: "net-b",
-    pins: [],
-    pinIds: [],
+    pins: [
+      { pinId: "pin-b1", x: 0, y: 0.05, chipId: "U3" },
+      { pinId: "pin-b2", x: 0, y: 0.35, chipId: "U4" },
+    ],
+    pinIds: ["pin-b1", "pin-b2"],
     mspConnectionPairIds: ["trace-straight"],
     tracePath: [
       { x: 0, y: 0.05 },
