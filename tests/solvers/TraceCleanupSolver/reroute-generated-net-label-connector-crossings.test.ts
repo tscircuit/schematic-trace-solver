@@ -1,8 +1,12 @@
 import { expect, test } from "bun:test"
-import { getPathLength } from "lib/solvers/Example28Solver/geometry"
+import {
+  countPathIntersections,
+  getPathLength,
+} from "lib/solvers/Example28Solver/geometry"
 import type { SolvedTracePath } from "lib/solvers/SchematicTraceLinesSolver/SchematicTraceLinesSolver"
 import { rerouteGeneratedNetLabelConnectorCrossings } from "lib/solvers/TraceCleanupSolver/rerouteGeneratedNetLabelConnectorCrossings"
 import { findPerpendicularPathCrossings } from "lib/solvers/TraceCleanupSolver/sub-solver/findIntersectionsWithObstacles"
+import { doesPathOverlapTraceStrokes } from "lib/utils/doesPathCoincideWithTraces"
 
 const makeTrace = ({
   mspPairId,
@@ -157,6 +161,82 @@ test("allows crossings between generated label connectors", () => {
 
   expect(result.reroutedTraceCount).toBe(0)
   expect(result.traces).toEqual([connectorTrace, otherConnector])
+})
+
+// A ground connector leaves its pin level with the far pin of a trace that
+// starts one row lower, so the trace cannot reach that pin without crossing it.
+const groundConnector = makeTrace({
+  mspPairId: "ground-label-connector",
+  globalConnNetId: "ground-net",
+  pinIds: ["ground"],
+  tracePath: [
+    { x: 0, y: 0 },
+    { x: 0.9, y: 0 },
+    { x: 0.9, y: -0.3 },
+  ],
+})
+
+const groundLabel = {
+  globalConnNetId: "ground-net",
+  pinIds: ["ground"],
+  anchorPoint: { x: 0.9, y: -0.3 },
+  center: { x: 0.9, y: -0.51 },
+  width: 0.48,
+  height: 0.42,
+}
+
+const makeSwitchTrace = (upperRunY: number) =>
+  makeTrace({
+    mspPairId: "switch-trace",
+    globalConnNetId: "switch-net",
+    pinIds: ["switch-a", "switch-b"],
+    tracePath: [
+      { x: 0, y: -0.2 },
+      { x: 0.6, y: -0.2 },
+      { x: 0.6, y: upperRunY },
+      { x: 1.3, y: upperRunY },
+    ],
+  })
+
+test("moves a component trace off a connector it is drawn along", () => {
+  // The upper run is 0.003 above the connector: not collinear, but the
+  // rendered strokes overlap.
+  const switchTrace = makeSwitchTrace(0.003)
+  const result = rerouteGeneratedNetLabelConnectorCrossings({
+    inputProblem,
+    traces: [switchTrace, groundConnector],
+    netLabelPlacements: [groundLabel as any],
+    mergedLabelNetIdMap: {},
+    clearance: 0.1,
+    eligibleTraceIds: new Set([switchTrace.mspPairId]),
+    connectorTraceIds: new Set([groundConnector.mspPairId]),
+  })
+  const path = result.traces[0]!.tracePath
+
+  expect(result.reroutedTraceCount).toBe(1)
+  expect(result.traces[1]!.tracePath).toEqual(groundConnector.tracePath)
+  expect(path).toHaveLength(4)
+  expect(path[0]).toEqual(switchTrace.tracePath[0]!)
+  expect(path.at(-1)).toEqual(switchTrace.tracePath.at(-1)!)
+  expect(getPathLength(path)).toBeCloseTo(getPathLength(switchTrace.tracePath))
+  expect(doesPathOverlapTraceStrokes(path, [groundConnector])).toBe(false)
+  expect(countPathIntersections(path, groundConnector.tracePath)).toBe(1)
+})
+
+test("keeps an unavoidable crossing that is clear of the connector's run", () => {
+  const switchTrace = makeSwitchTrace(0.1)
+  const result = rerouteGeneratedNetLabelConnectorCrossings({
+    inputProblem,
+    traces: [switchTrace, groundConnector],
+    netLabelPlacements: [groundLabel as any],
+    mergedLabelNetIdMap: {},
+    clearance: 0.1,
+    eligibleTraceIds: new Set([switchTrace.mspPairId]),
+    connectorTraceIds: new Set([groundConnector.mspPairId]),
+  })
+
+  expect(result.reroutedTraceCount).toBe(0)
+  expect(result.traces[0]!.tracePath).toEqual(switchTrace.tracePath)
 })
 
 test.each([false, true])(

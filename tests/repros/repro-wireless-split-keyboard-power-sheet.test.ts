@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test"
 import { SchematicTracePipelineSolver } from "lib/solvers/SchematicTracePipelineSolver/SchematicTracePipelineSolver"
+import { countPathIntersections } from "lib/solvers/Example28Solver/geometry"
+import { simplifyPath } from "lib/solvers/TraceCleanupSolver/simplifyPath"
 import type { InputProblem } from "lib/types/InputProblem"
+import { doesPathOverlapTraceStrokes } from "lib/utils/doesPathCoincideWithTraces"
 import "tests/fixtures/matcher"
 import inputProblem from "./assets/repro-wireless-split-keyboard-power-sheet.input.json"
 
@@ -13,6 +16,27 @@ test("wireless split keyboard power sheet", async () => {
   const solver = new SchematicTracePipelineSolver(inputProblem as InputProblem)
   solver.solve()
   expect(solver.solved).toBe(true)
+
+  // U_REG's GND pin sits between L1 and L2, level with L_BUCK's SW_NODE2 pin.
+  // Its ground connector runs straight out and turns down once, and the
+  // SW_NODE2 trace from L2 crosses it instead of being drawn on top of it.
+  const { traces } = solver.netLabelToTraceSolver!.getOutput()
+  const groundConnector = traces.find(
+    (trace) =>
+      trace.pinIds.length === 1 && trace.pinIds[0] === "schematic_port_289",
+  )!
+  const swNode2Trace = traces.find(
+    (trace) =>
+      trace.pinIds.includes("schematic_port_288") &&
+      trace.pinIds.includes("schematic_port_299"),
+  )!
+  expect(simplifyPath(groundConnector.tracePath)).toHaveLength(3)
+  expect(
+    doesPathOverlapTraceStrokes(swNode2Trace.tracePath, [groundConnector]),
+  ).toBe(false)
+  expect(
+    countPathIntersections(swNode2Trace.tracePath, groundConnector.tracePath),
+  ).toBe(1)
 
   // Core uses source net names as netId. Supply display text only after routing
   // so snapshot labels are readable without affecting any solver decisions.
