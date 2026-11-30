@@ -1,12 +1,10 @@
 import type { Bounds, Point } from "@tscircuit/math-utils"
-import { isXOrientation } from "lib/solvers/AvailableNetOrientationSolver/geometry"
 import {
   getPinMap,
   getTracePins,
 } from "lib/solvers/AvailableNetOrientationSolver/traces"
 import type { NetLabelPlacement } from "lib/solvers/NetLabelPlacementSolver/NetLabelPlacementSolver"
 import type { SolvedTracePath } from "lib/solvers/SchematicTraceLinesSolver/SchematicTraceLinesSolver"
-import { getPinDirection } from "lib/solvers/SchematicTraceLinesSolver/SchematicTraceSingleLineSolver/getPinDirection"
 import { findPerpendicularPathCrossings } from "lib/solvers/TraceCleanupSolver/sub-solver/findIntersectionsWithObstacles"
 import type { InputProblem } from "lib/types/InputProblem"
 import { dir, type FacingDirection } from "lib/utils/dir"
@@ -217,28 +215,19 @@ const canAddConnectorAtAnchor = (
 }
 
 /**
- * A connector that starts on one of the label's pins has to leave along that
- * pin's axis. Leaving sideways runs it along the component's pin row, through
- * the neighboring pins.
+ * A connector must not run through a pin that is not its label's own. On a
+ * component's pin row it would be drawn as attached to that pin as well.
  */
-const leavesOwnPinSideways = ({
-  label,
-  orientation,
-  pinMap,
-  inputProblem,
-}: {
-  label: NetLabelPlacement
-  orientation: FacingDirection
-  pinMap: ReturnType<typeof getPinMap>
-  inputProblem: InputProblem
-}) =>
-  label.pinIds.some((pinId) => {
-    const pin = pinMap[pinId]
-    if (!pin || !pointsEqual(pin, label.anchorPoint)) return false
-    const chip = inputProblem.chips.find((chip) => chip.chipId === pin.chipId)!
-    const pinDirection = pin._facingDirection ?? getPinDirection(pin, chip)
-    return isXOrientation(pinDirection) !== isXOrientation(orientation)
-  })
+const passesThroughOtherPin = (
+  connector: SolvedTracePath,
+  label: NetLabelPlacement,
+  pinMap: ReturnType<typeof getPinMap>,
+) =>
+  Object.values(pinMap).some(
+    (pin) =>
+      !label.pinIds.includes(pin.pinId) &&
+      isPointOnPath(pin, connector.tracePath),
+  )
 
 const moveConnectorEndpoint = (
   trace: SolvedTracePath,
@@ -333,8 +322,7 @@ const getContiguousLabelGroup = ({
  * another label belonging to the same component, the obstacle is shoved one
  * column farther outward and receives its own short connector. The entire
  * proposal is rejected if a chip, component text, inline label, fixed label,
- * or unrelated trace would still be hit, or if a new connector would leave
- * its pin sideways.
+ * unrelated trace, or another pin would still be hit.
  */
 export const pushAnchoredNetLabelsAwayFromInlineLabels = ({
   inputProblem,
@@ -538,13 +526,7 @@ export const pushAnchoredNetLabelsAwayFromInlineLabels = ({
               movedLabel.anchorPoint,
             )
       const connectorObstructed =
-        (connectorIndex === -1 &&
-          leavesOwnPinSideways({
-            label,
-            orientation: trigger.orientation,
-            pinMap,
-            inputProblem,
-          })) ||
+        passesThroughOtherPin(connector, label, pinMap) ||
         connector.tracePath.slice(1).some((end, index) => {
           const start = connector.tracePath[index]!
           return (

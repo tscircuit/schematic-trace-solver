@@ -295,7 +295,15 @@ test("moves a contiguous label row together and shoves an anchored obstacle", ()
   ).toHaveLength(3)
 })
 
-test("does not shove a pin label sideways along its component's pin row", () => {
+// A rail label points up from the rail corner, across the signal pin's row,
+// and sits 0.02 short of its clearance from the inline text below it. Clearing
+// it shoves the signal label up the component side, with a connector from its
+// pin.
+const createRailLabelPushFixture = ({
+  hasPinAboveSignal,
+}: {
+  hasPinAboveSignal: boolean
+}) => {
   const inputProblem: InputProblem = {
     chips: [
       {
@@ -304,7 +312,16 @@ test("does not shove a pin label sideways along its component's pin row", () => 
         width: 2,
         height: 2,
         pins: [
-          { pinId: "U1.nc", x: -1, y: 0.2, _facingDirection: "x-" },
+          ...(hasPinAboveSignal
+            ? [
+                {
+                  pinId: "U1.above",
+                  x: -1,
+                  y: 0.2,
+                  _facingDirection: "x-" as const,
+                },
+              ]
+            : []),
           { pinId: "U1.signal", x: -1, y: 0, _facingDirection: "x-" },
           { pinId: "U1.vdd1", x: -1, y: -0.2, _facingDirection: "x-" },
           { pinId: "U1.inline", x: -1, y: -0.4, _facingDirection: "x-" },
@@ -316,8 +333,6 @@ test("does not shove a pin label sideways along its component's pin row", () => 
     netConnections: [],
     availableNetLabelOrientations: {},
   }
-  // The rail label points up from the rail corner, across the signal pin's
-  // row, and sits 0.02 short of its clearance from the inline text below it.
   const netLabelPlacements: NetLabelPlacement[] = [
     {
       globalConnNetId: "vcc-net",
@@ -375,17 +390,34 @@ test("does not shove a pin label sideways along its component's pin row", () => 
       side: "y+",
     },
   ]
+  return { inputProblem, netLabelPlacements, traces, inlineNetLabelPlacements }
+}
 
-  const output = pushAnchoredNetLabelsAwayFromInlineLabels({
-    inputProblem,
-    traces,
-    netLabelPlacements,
-    inlineNetLabelPlacements,
-  })
+test("shoves a pin label along the component side when no pin is in the way", () => {
+  const fixture = createRailLabelPushFixture({ hasPinAboveSignal: false })
+  const output = pushAnchoredNetLabelsAwayFromInlineLabels(fixture)
+  const signalPin = fixture.inputProblem.chips[0]!.pins.find(
+    (pin) => pin.pinId === "U1.signal",
+  )!
+  const signalLabel = output.netLabelPlacements[1]!
+  const signalConnector = output.traces.find((trace) =>
+    trace.pinIds.includes("U1.signal"),
+  )!
 
-  // Clearing the rail label would push the signal label up the pin row, with
-  // a connector running from its pin through the pin above.
+  expect(output.movedLabelCount).toBe(2)
+  expect(signalLabel.anchorPoint.x).toBe(signalPin.x)
+  expect(signalLabel.anchorPoint.y).toBeGreaterThan(signalPin.y)
+  expect(signalConnector.tracePath).toEqual([
+    { x: signalPin.x, y: signalPin.y },
+    signalLabel.anchorPoint,
+  ])
+})
+
+test("leaves labels in place when a shoved label's connector would pass through another pin", () => {
+  const fixture = createRailLabelPushFixture({ hasPinAboveSignal: true })
+  const output = pushAnchoredNetLabelsAwayFromInlineLabels(fixture)
+
   expect(output.movedLabelCount).toBe(0)
-  expect(output.netLabelPlacements).toEqual(netLabelPlacements)
-  expect(output.traces).toEqual(traces)
+  expect(output.netLabelPlacements).toEqual(fixture.netLabelPlacements)
+  expect(output.traces).toEqual(fixture.traces)
 })
