@@ -1,0 +1,610 @@
+{
+  "chips": [
+    {
+      "chipId": "schematic_component_121",
+      "center": {
+        "x": 84,
+        "y": -32
+      },
+      "width": 2.6999999999999886,
+      "height": 0.7999999999999972,
+      "pins": [
+        {
+          "pinId": "schematic_port_361",
+          "displayName": "VCC_0",
+          "x": 82.65,
+          "y": -31.8,
+          "_facingDirection": "x-"
+        },
+        {
+          "pinId": "schematic_port_362",
+          "displayName": "SWDIO_1",
+          "x": 82.65,
+          "y": -32,
+          "_facingDirection": "x-"
+        },
+        {
+          "pinId": "schematic_port_363",
+          "displayName": "SWDCLK_2",
+          "x": 82.65,
+          "y": -32.2,
+          "_facingDirection": "x-"
+        },
+        {
+          "pinId": "schematic_port_364",
+          "displayName": "GND_3",
+          "x": 85.35,
+          "y": -32.2,
+          "_facingDirection": "x+"
+        },
+        {
+          "pinId": "schematic_port_365",
+          "displayName": "RESET_4",
+          "x": 85.35,
+          "y": -32,
+          "_facingDirection": "x+"
+        },
+        {
+          "pinId": "schematic_port_366",
+          "displayName": "GND_5",
+          "x": 85.35,
+          "y": -31.8,
+          "_facingDirection": "x+"
+        }
+      ],
+      "sectionId": "debug"
+    },
+    {
+      "chipId": "schematic_component_122",
+      "center": {
+        "x": 84,
+        "y": -35
+      },
+      "width": 0.9399999999999977,
+      "height": 0.718910699999995,
+      "pins": [
+        {
+          "pinId": "schematic_port_367",
+          "displayName": "1",
+          "x": 83.53,
+          "y": -35,
+          "_facingDirection": "x-"
+        },
+        {
+          "pinId": "schematic_port_369",
+          "displayName": "3",
+          "x": 84.47,
+          "y": -35,
+          "_facingDirection": "x+"
+        }
+      ],
+      "sectionId": "debug"
+    },
+    {
+      "chipId": "schematic_component_123",
+      "center": {
+        "x": 86.155,
+        "y": -33
+      },
+      "width": 1.2099999999999937,
+      "height": 0.5999999999999943,
+      "pins": [
+        {
+          "pinId": "schematic_port_371",
+          "displayName": "anode",
+          "x": 86,
+          "y": -33.3,
+          "_facingDirection": "y-"
+        },
+        {
+          "pinId": "schematic_port_372",
+          "displayName": "cathode",
+          "x": 86,
+          "y": -32.7,
+          "_facingDirection": "y+"
+        }
+      ],
+      "sectionId": "debug"
+    },
+    {
+      "chipId": "schematic_component_124",
+      "center": {
+        "x": 93.395,
+        "y": -30
+      },
+      "width": 1.6899999999999977,
+      "height": 0.6000000000000014,
+      "pins": [
+        {
+          "pinId": "schematic_port_373",
+          "displayName": "anode",
+          "x": 93,
+          "y": -29.7,
+          "_facingDirection": "y+"
+        },
+        {
+          "pinId": "schematic_port_374",
+          "displayName": "cathode",
+          "x": 93,
+          "y": -30.3,
+          "_facingDirection": "y-"
+        }
+      ],
+      "sectionId": "debug"
+    },
+    {
+      "chipId": "schematic_component_125",
+      "center": {
+        "x": 95.57499999999999,
+        "y": -30
+      },
+      "width": 2.049999999999997,
+      "height": 0.6000000000000014,
+      "pins": [
+        {
+          "pinId": "schematic_port_375",
+          "displayName": "anode",
+          "x": 95,
+          "y": -29.7,
+          "_facingDirection": "y+"
+        },
+        {
+          "pinId": "schematic_port_376",
+          "displayName": "cathode",
+          "x": 95,
+          "y": -30.3,
+          "_facingDirection": "y-"
+        }
+      ],
+      "sectionId": "debug"
+    },
+    {
+      "chipId": "schematic_component_126",
+      "center": {
+        "x": 97.49249999999999,
+        "y": -30
+      },
+      "width": 1.884999999999991,
+      "height": 0.759999999999998,
+      "pins": [
+        {
+          "pinId": "schematic_port_377",
+          "displayName": "anode",
+          "x": 97,
+          "y": -29.7,
+          "_facingDirection": "y+"
+        },
+        {
+          "pinId": "schematic_port_378",
+          "displayName": "cathode",
+          "x": 97,
+          "y": -30.3,
+          "_facingDirection": "y-"
+        }
+      ],
+      "sectionId": "debug"
+    },
+    {
+      "chipId": "schematic_component_127",
+      "center": {
+        "x": 91.455,
+        "y": -33
+      },
+      "width": 1.8100000000000023,
+      "height": 0.5999999999999943,
+      "pins": [
+        {
+          "pinId": "schematic_port_379",
+          "displayName": "anode",
+          "x": 91,
+          "y": -32.7,
+          "_facingDirection": "y+"
+        },
+        {
+          "pinId": "schematic_port_380",
+          "displayName": "cathode",
+          "x": 91,
+          "y": -33.3,
+          "_facingDirection": "y-"
+        }
+      ],
+      "sectionId": "debug"
+    },
+    {
+      "chipId": "schematic_component_128",
+      "center": {
+        "x": 93.335,
+        "y": -33
+      },
+      "width": 1.5699999999999932,
+      "height": 0.5999999999999943,
+      "pins": [
+        {
+          "pinId": "schematic_port_381",
+          "displayName": "anode",
+          "x": 93,
+          "y": -32.7,
+          "_facingDirection": "y+"
+        },
+        {
+          "pinId": "schematic_port_382",
+          "displayName": "cathode",
+          "x": 93,
+          "y": -33.3,
+          "_facingDirection": "y-"
+        }
+      ],
+      "sectionId": "debug"
+    },
+    {
+      "chipId": "schematic_component_129",
+      "center": {
+        "x": 90.78999999999999,
+        "y": -39
+      },
+      "width": 1.2600000000000051,
+      "height": 1.0999999999999943,
+      "pins": [
+        {
+          "pinId": "schematic_port_383",
+          "displayName": "gate",
+          "x": 90.58,
+          "y": -39.1,
+          "_facingDirection": "x-"
+        },
+        {
+          "pinId": "schematic_port_384",
+          "displayName": "source",
+          "x": 91.31,
+          "y": -39.55,
+          "_facingDirection": "y-"
+        },
+        {
+          "pinId": "schematic_port_385",
+          "displayName": "drain",
+          "x": 91.3,
+          "y": -38.45,
+          "_facingDirection": "y+"
+        }
+      ],
+      "sectionId": "debug"
+    },
+    {
+      "chipId": "schematic_component_130",
+      "center": {
+        "x": 95.78999999999999,
+        "y": -39
+      },
+      "width": 1.2600000000000051,
+      "height": 1.0999999999999943,
+      "pins": [
+        {
+          "pinId": "schematic_port_386",
+          "displayName": "gate",
+          "x": 95.58,
+          "y": -39.1,
+          "_facingDirection": "x-"
+        },
+        {
+          "pinId": "schematic_port_387",
+          "displayName": "source",
+          "x": 96.31,
+          "y": -39.55,
+          "_facingDirection": "y-"
+        },
+        {
+          "pinId": "schematic_port_388",
+          "displayName": "drain",
+          "x": 96.3,
+          "y": -38.45,
+          "_facingDirection": "y+"
+        }
+      ],
+      "sectionId": "debug"
+    },
+    {
+      "chipId": "schematic_component_131",
+      "center": {
+        "x": 82.3825,
+        "y": -45
+      },
+      "width": 1.1650000000000063,
+      "height": 0.20000000000000284,
+      "pins": [
+        {
+          "pinId": "schematic_port_389",
+          "displayName": "1",
+          "x": 81.8,
+          "y": -45,
+          "_facingDirection": "x-"
+        }
+      ],
+      "sectionId": "debug"
+    },
+    {
+      "chipId": "schematic_component_132",
+      "center": {
+        "x": 85.3825,
+        "y": -45
+      },
+      "width": 1.1650000000000063,
+      "height": 0.20000000000000284,
+      "pins": [
+        {
+          "pinId": "schematic_port_390",
+          "displayName": "1",
+          "x": 84.8,
+          "y": -45,
+          "_facingDirection": "x-"
+        }
+      ],
+      "sectionId": "debug"
+    },
+    {
+      "chipId": "schematic_component_133",
+      "center": {
+        "x": 88.32249999999999,
+        "y": -45
+      },
+      "width": 1.0450000000000017,
+      "height": 0.20000000000000284,
+      "pins": [
+        {
+          "pinId": "schematic_port_391",
+          "displayName": "1",
+          "x": 87.8,
+          "y": -45,
+          "_facingDirection": "x-"
+        }
+      ],
+      "sectionId": "debug"
+    },
+    {
+      "chipId": "schematic_component_134",
+      "center": {
+        "x": 91.32249999999999,
+        "y": -45
+      },
+      "width": 1.0450000000000017,
+      "height": 0.20000000000000284,
+      "pins": [
+        {
+          "pinId": "schematic_port_392",
+          "displayName": "1",
+          "x": 90.8,
+          "y": -45,
+          "_facingDirection": "x-"
+        }
+      ],
+      "sectionId": "debug"
+    },
+    {
+      "chipId": "schematic_component_135",
+      "center": {
+        "x": 86.32249999999999,
+        "y": -37.5
+      },
+      "width": 1.0450000000000017,
+      "height": 0.20000000000000284,
+      "pins": [
+        {
+          "pinId": "schematic_port_393",
+          "displayName": "1",
+          "x": 85.8,
+          "y": -37.5,
+          "_facingDirection": "x-"
+        }
+      ],
+      "sectionId": "debug"
+    }
+  ],
+  "directConnections": [],
+  "netConnections": [
+    {
+      "netId": "VCC",
+      "isGround": false,
+      "netLabelWidth": 0.42,
+      "netLabelHeight": 0.48,
+      "pinIds": [
+        "schematic_port_361",
+        "schematic_port_372",
+        "schematic_port_392"
+      ]
+    },
+    {
+      "netId": "SWDIO",
+      "isGround": false,
+      "netLabelWidth": 0.72,
+      "anchoredNetLabelWidth": 0.72,
+      "allowInlineNetLabel": true,
+      "inlineNetLabelHeight": 0.12,
+      "inlineNetLabelWidth": 0.48,
+      "pinIds": [
+        "schematic_port_362"
+      ]
+    },
+    {
+      "netId": "SWDCLK",
+      "isGround": false,
+      "netLabelWidth": 0.84,
+      "anchoredNetLabelWidth": 0.84,
+      "allowInlineNetLabel": true,
+      "inlineNetLabelHeight": 0.12,
+      "inlineNetLabelWidth": 0.56,
+      "pinIds": [
+        "schematic_port_363"
+      ]
+    },
+    {
+      "netId": "GND",
+      "isGround": true,
+      "netLabelWidth": 0.42,
+      "netLabelHeight": 0.48,
+      "pinIds": [
+        "schematic_port_364",
+        "schematic_port_366",
+        "schematic_port_369",
+        "schematic_port_376",
+        "schematic_port_378",
+        "schematic_port_382",
+        "schematic_port_387",
+        "schematic_port_393"
+      ]
+    },
+    {
+      "netId": "RESET",
+      "isGround": false,
+      "netLabelWidth": 0.72,
+      "anchoredNetLabelWidth": 0.72,
+      "allowInlineNetLabel": true,
+      "inlineNetLabelHeight": 0.12,
+      "inlineNetLabelWidth": 0.48,
+      "pinIds": [
+        "schematic_port_365",
+        "schematic_port_367",
+        "schematic_port_371"
+      ]
+    },
+    {
+      "netId": "VBAT_SENSE_PWR",
+      "isGround": false,
+      "netLabelWidth": 0.42,
+      "netLabelHeight": 1.8,
+      "pinIds": [
+        "schematic_port_373",
+        "schematic_port_385"
+      ]
+    },
+    {
+      "netId": "batterySense",
+      "isGround": false,
+      "netLabelWidth": 1.56,
+      "anchoredNetLabelWidth": 1.56,
+      "allowInlineNetLabel": true,
+      "inlineNetLabelHeight": 0.12,
+      "inlineNetLabelWidth": 1.04,
+      "pinIds": [
+        "schematic_port_374",
+        "schematic_port_375",
+        "schematic_port_377"
+      ]
+    },
+    {
+      "netId": "VBAT",
+      "isGround": false,
+      "netLabelWidth": 0.42,
+      "netLabelHeight": 0.6,
+      "pinIds": [
+        "schematic_port_379",
+        "schematic_port_384",
+        "schematic_port_390"
+      ]
+    },
+    {
+      "netId": "BAT_GATE",
+      "isGround": false,
+      "netLabelWidth": 1.08,
+      "anchoredNetLabelWidth": 1.08,
+      "allowInlineNetLabel": true,
+      "inlineNetLabelHeight": 0.12,
+      "inlineNetLabelWidth": 0.72,
+      "pinIds": [
+        "schematic_port_380",
+        "schematic_port_383",
+        "schematic_port_388"
+      ]
+    },
+    {
+      "netId": "batterySenseEnable",
+      "isGround": false,
+      "netLabelWidth": 2.28,
+      "anchoredNetLabelWidth": 2.28,
+      "allowInlineNetLabel": true,
+      "inlineNetLabelHeight": 0.12,
+      "inlineNetLabelWidth": 1.52,
+      "pinIds": [
+        "schematic_port_381",
+        "schematic_port_386"
+      ]
+    },
+    {
+      "netId": "VBUS",
+      "isGround": false,
+      "netLabelWidth": 0.42,
+      "netLabelHeight": 0.6,
+      "pinIds": [
+        "schematic_port_389"
+      ]
+    },
+    {
+      "netId": "SYS",
+      "isGround": false,
+      "netLabelWidth": 0.48,
+      "anchoredNetLabelWidth": 0.48,
+      "allowInlineNetLabel": true,
+      "inlineNetLabelHeight": 0.12,
+      "inlineNetLabelWidth": 0.32,
+      "pinIds": [
+        "schematic_port_391"
+      ]
+    }
+  ],
+  "textBoxes": [
+    {
+      "chipId": "schematic_component_121",
+      "center": {
+        "x": 83.3551,
+        "y": -31.485000000000003
+      },
+      "width": 0.7302000000000106,
+      "height": 0.25,
+      "text": "J_SWD"
+    }
+  ],
+  "availableNetLabelOrientations": {
+    "GND": [
+      "y-"
+    ],
+    "VCC": [
+      "y+"
+    ],
+    "batterySenseEnable": [
+      "x-",
+      "x+"
+    ],
+    "batterySense": [
+      "x-",
+      "x+"
+    ],
+    "SWDCLK": [
+      "x-",
+      "x+"
+    ],
+    "RESET": [
+      "x-",
+      "x+"
+    ],
+    "SWDIO": [
+      "x-",
+      "x+"
+    ],
+    "SYS": [
+      "x-",
+      "x+"
+    ],
+    "VBAT": [
+      "y+"
+    ],
+    "VBUS": [
+      "y+"
+    ],
+    "VBAT_SENSE_PWR": [
+      "y+"
+    ],
+    "BAT_GATE": [
+      "x-",
+      "x+"
+    ]
+  },
+  "maxMspPairDistance": 2.4
+}
