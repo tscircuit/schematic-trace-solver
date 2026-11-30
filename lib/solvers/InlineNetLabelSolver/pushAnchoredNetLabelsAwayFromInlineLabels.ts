@@ -218,11 +218,15 @@ const canAddConnectorAtAnchor = (
  * A connector must not run through a pin that is not its label's own. On a
  * component's pin row it would be drawn as attached to that pin as well.
  */
-const passesThroughOtherPin = (
-  connector: SolvedTracePath,
-  label: NetLabelPlacement,
-  pinMap: ReturnType<typeof getPinMap>,
-) =>
+const passesThroughOtherPin = ({
+  connector,
+  label,
+  pinMap,
+}: {
+  connector: SolvedTracePath
+  label: NetLabelPlacement
+  pinMap: ReturnType<typeof getPinMap>
+}) =>
   Object.values(pinMap).some(
     (pin) =>
       !label.pinIds.includes(pin.pinId) &&
@@ -526,7 +530,7 @@ export const pushAnchoredNetLabelsAwayFromInlineLabels = ({
               movedLabel.anchorPoint,
             )
       const connectorObstructed =
-        passesThroughOtherPin(connector, label, pinMap) ||
+        passesThroughOtherPin({ connector, label, pinMap }) ||
         connector.tracePath.slice(1).some((end, index) => {
           const start = connector.tracePath[index]!
           return (
