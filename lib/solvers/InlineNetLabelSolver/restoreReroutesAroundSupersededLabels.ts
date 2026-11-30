@@ -14,6 +14,7 @@ import {
   doesPathCoincideWithTraces,
 } from "lib/utils/doesPathCoincideWithTraces"
 import { pathIntersectsRenderedLabel } from "lib/utils/pathIntersectsRenderedLabel"
+import { pathsEqual } from "lib/utils/pathsEqual"
 import type { InlineNetLabelPlacement } from "./InlineNetLabelSolver"
 
 const EPS = 1e-6
@@ -27,14 +28,6 @@ const getPathLength = (path: Point[]) =>
       Math.abs(point.y - previousPoint.y)
     )
   }, 0)
-
-const pathsEqual = (first: Point[], second: Point[]) =>
-  first.length === second.length &&
-  first.every(
-    (point, index) =>
-      Math.abs(point.x - second[index]!.x) <= EPS &&
-      Math.abs(point.y - second[index]!.y) <= EPS,
-  )
 
 const isStrictlySimpler = (candidate: Point[], current: Point[]) =>
   candidate.length < current.length &&

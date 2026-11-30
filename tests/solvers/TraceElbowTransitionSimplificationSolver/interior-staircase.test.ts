@@ -85,6 +85,38 @@ test("merges successive label detours without changing length or terminal direct
   )
 })
 
+test("reports the reroute with its simplified geometry", () => {
+  const input = createFixture()
+  const solver = new TraceElbowTransitionSimplificationSolver(input)
+  solver.solve()
+  const output = solver.getOutput()
+
+  expect(output.traces[0]!.tracePath).not.toEqual(input.traces[0]!.tracePath)
+  expect(output.completedReroutes).toEqual([
+    {
+      ...input.completedReroutes[0]!,
+      reroutedTracePath: output.traces[0]!.tracePath,
+    },
+  ])
+})
+
+test("keeps the recorded reroute when the trace no longer follows it", () => {
+  const input = createFixture()
+  const recordedPath = [
+    { x: 5, y: 0 },
+    { x: 5, y: -1 },
+    { x: 1, y: -1 },
+    { x: 1, y: 4 },
+  ]
+  input.completedReroutes[0]!.reroutedTracePath = recordedPath
+  const solver = new TraceElbowTransitionSimplificationSolver(input)
+  solver.solve()
+  const output = solver.getOutput()
+
+  expect(output.traces[0]!.tracePath).not.toEqual(input.traces[0]!.tracePath)
+  expect(output.completedReroutes[0]!.reroutedTracePath).toEqual(recordedPath)
+})
+
 test.each([
   "component",
   "label",
