@@ -294,3 +294,98 @@ test("moves a contiguous label row together and shoves an anchored obstacle", ()
     ),
   ).toHaveLength(3)
 })
+
+test("does not shove a pin label sideways along its component's pin row", () => {
+  const inputProblem: InputProblem = {
+    chips: [
+      {
+        chipId: "U1",
+        center: { x: 0, y: 0 },
+        width: 2,
+        height: 2,
+        pins: [
+          { pinId: "U1.nc", x: -1, y: 0.2, _facingDirection: "x-" },
+          { pinId: "U1.signal", x: -1, y: 0, _facingDirection: "x-" },
+          { pinId: "U1.vdd1", x: -1, y: -0.2, _facingDirection: "x-" },
+          { pinId: "U1.inline", x: -1, y: -0.4, _facingDirection: "x-" },
+          { pinId: "U1.vdd2", x: -1, y: -0.6, _facingDirection: "x-" },
+        ],
+      },
+    ],
+    directConnections: [],
+    netConnections: [],
+    availableNetLabelOrientations: {},
+  }
+  // The rail label points up from the rail corner, across the signal pin's
+  // row, and sits 0.02 short of its clearance from the inline text below it.
+  const netLabelPlacements: NetLabelPlacement[] = [
+    {
+      globalConnNetId: "vcc-net",
+      netId: "VCC",
+      mspConnectionPairIds: ["vcc-rail"],
+      pinIds: ["U1.vdd2", "U1.vdd1"],
+      orientation: "y+",
+      anchorPoint: { x: -1.58, y: -0.2 },
+      center: { x: -1.58, y: 0.01 },
+      width: 0.48,
+      height: 0.42,
+    },
+    {
+      globalConnNetId: "signal-net",
+      netId: "SIGNAL",
+      mspConnectionPairIds: [],
+      pinIds: ["U1.signal"],
+      orientation: "x-",
+      anchorPoint: { x: -1, y: 0 },
+      center: { x: -1.72, y: 0 },
+      width: 1.44,
+      height: 0.2,
+    },
+  ]
+  const traces: SolvedTracePath[] = [
+    {
+      mspPairId: "vcc-rail",
+      dcConnNetId: "vcc-net",
+      globalConnNetId: "vcc-net",
+      pins: [] as any,
+      tracePath: [
+        { x: -1, y: -0.6 },
+        { x: -1.58, y: -0.6 },
+        { x: -1.58, y: -0.2 },
+        { x: -1, y: -0.2 },
+      ],
+      mspConnectionPairIds: ["vcc-rail"],
+      pinIds: ["U1.vdd2", "U1.vdd1"],
+    },
+  ]
+  const inlineNetLabelPlacements: InlineNetLabelPlacement[] = [
+    {
+      globalConnNetId: "inline-net",
+      netId: "XC2",
+      pinIds: ["U1.inline"],
+      stubTracePath: [
+        { x: -1, y: -0.4 },
+        { x: -1.5, y: -0.4 },
+      ],
+      axis: "x",
+      anchorPoint: { x: -1.27, y: -0.4 },
+      center: { x: -1.27, y: -0.29 },
+      width: 0.32,
+      height: 0.12,
+      side: "y+",
+    },
+  ]
+
+  const output = pushAnchoredNetLabelsAwayFromInlineLabels({
+    inputProblem,
+    traces,
+    netLabelPlacements,
+    inlineNetLabelPlacements,
+  })
+
+  // Clearing the rail label would push the signal label up the pin row, with
+  // a connector running from its pin through the pin above.
+  expect(output.movedLabelCount).toBe(0)
+  expect(output.netLabelPlacements).toEqual(netLabelPlacements)
+  expect(output.traces).toEqual(traces)
+})
