@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { tracePathContainsPoint } from "lib/solvers/RailNetLabelCornerPlacementSolver/geometry"
 import { SchematicTracePipelineSolver } from "lib/solvers/SchematicTracePipelineSolver/SchematicTracePipelineSolver"
 import type { InputProblem } from "lib/types/InputProblem"
 import "tests/fixtures/matcher"
@@ -13,6 +14,33 @@ test("wireless split keyboard processor sheet", async () => {
   const solver = new SchematicTracePipelineSolver(inputProblem as InputProblem)
   solver.solve()
   expect(solver.solved).toBe(true)
+
+  // P1_10 carries displayVcom on a stub that leaves the pin straight out. The
+  // VCC rail joining VDD1 and VDD2 makes room for it, so nothing is routed up
+  // U1's pin row through the unconnected DEC2 and P1_13 pins above P1_10.
+  const output = solver.netLabelToTraceSolver!.getOutput()
+  const u1Pins = solver.inputProblem.chips.find((chip) =>
+    chip.pins.some((pin) => pin.pinId === "schematic_port_131"),
+  )!.pins
+  const getU1Pin = (pinId: string) => u1Pins.find((pin) => pin.pinId === pinId)!
+  const displayVcomPin = getU1Pin("schematic_port_131")
+  const displayVcomStub = output.inlineNetLabelPlacements.find((label) =>
+    label.pinIds.includes(displayVcomPin.pinId),
+  )!.stubTracePath!
+  expect(displayVcomStub[0]).toEqual({
+    x: displayVcomPin.x,
+    y: displayVcomPin.y,
+  })
+  expect(displayVcomStub[1].x).toBeLessThan(displayVcomPin.x)
+  expect(displayVcomStub[1].y).toBeCloseTo(displayVcomPin.y)
+  for (const unconnectedPinId of ["schematic_port_129", "schematic_port_130"]) {
+    const unconnectedPin = getU1Pin(unconnectedPinId)
+    expect(
+      output.traces.some((trace) =>
+        tracePathContainsPoint(trace.tracePath, unconnectedPin),
+      ),
+    ).toBe(false)
+  }
 
   // Core uses source net names as netId. Supply display text only after routing
   // so snapshot labels are readable without affecting any solver decisions.
