@@ -14,6 +14,7 @@ import { simplifyPath } from "lib/solvers/TraceCleanupSolver/simplifyPath"
 import { detectTraceLabelOverlap } from "lib/solvers/TraceLabelOverlapAvoidanceSolver/detectTraceLabelOverlap"
 import type { InputProblem } from "lib/types/InputProblem"
 import { doesPathCoincideWithTraces } from "lib/utils/doesPathCoincideWithTraces"
+import { pathsEqual } from "lib/utils/pathsEqual"
 import type { CompletedTraceReroute } from "./types"
 import { generateElbowTransitionSimplificationCandidates } from "./generateElbowTransitionSimplificationCandidates"
 import { getSameNetJunctions } from "lib/utils/getSameNetJunctions"
@@ -52,6 +53,7 @@ const getPathLength = (points: Point[]) =>
 export class TraceElbowTransitionSimplificationSolver extends BaseSolver {
   private input: TraceElbowTransitionSimplificationSolverInput
   private outputTraces: SolvedTracePath[]
+  private completedReroutes: CompletedTraceReroute[]
   private traceIdQueue: string[]
   private obstacles: ReturnType<typeof getObstacleRects>
 
@@ -59,6 +61,7 @@ export class TraceElbowTransitionSimplificationSolver extends BaseSolver {
     super()
     this.input = input
     this.outputTraces = [...input.traces]
+    this.completedReroutes = [...input.completedReroutes]
     const reroutedTraceIds = new Set(
       input.completedReroutes.map(
         (completedReroute) => completedReroute.initialTrace.mspPairId,
@@ -111,7 +114,7 @@ export class TraceElbowTransitionSimplificationSolver extends BaseSolver {
         candidate,
       )
     }
-    const completedReroutes = this.input.completedReroutes.filter(
+    const completedReroutes = this.completedReroutes.filter(
       (completedReroute) =>
         completedReroute.initialTrace.mspPairId === trace.mspPairId,
     )
@@ -229,6 +232,16 @@ export class TraceElbowTransitionSimplificationSolver extends BaseSolver {
     if (!bestCandidate) return
 
     this.outputTraces[traceIndex] = { ...trace, tracePath: bestCandidate }
+    // The trace's newest reroute produced the path being replaced. Keep that
+    // record on the simplified path so later stages still recognize the trace
+    // as the reroute's result. A path changed elsewhere has no such provenance.
+    const newestReroute = completedReroutes.at(-1)!
+    if (pathsEqual(simplifyPath(newestReroute.reroutedTracePath), tracePath)) {
+      this.completedReroutes[this.completedReroutes.indexOf(newestReroute)] = {
+        ...newestReroute,
+        reroutedTracePath: bestCandidate,
+      }
+    }
     this.stats.simplifiedTraceCount = (this.stats.simplifiedTraceCount ?? 0) + 1
     // Each accepted path removes collisions or bends. Revisit it because
     // clearing one detour can expose a shortcut through the next one.
@@ -239,6 +252,7 @@ export class TraceElbowTransitionSimplificationSolver extends BaseSolver {
     return {
       traces: this.outputTraces,
       netLabelPlacements: this.input.netLabelPlacements,
+      completedReroutes: this.completedReroutes,
     }
   }
 
