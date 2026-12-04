@@ -2,6 +2,8 @@ import type { Point } from "@tscircuit/math-utils"
 import type { GraphicsObject } from "graphics-debug"
 import { ChipObstacleSpatialIndex } from "lib/data-structures/ChipObstacleSpatialIndex"
 import { BaseSolver } from "lib/solvers/BaseSolver/BaseSolver"
+import { getPathLength } from "lib/solvers/Example28Solver/geometry"
+import type { MspConnectionPairId } from "lib/solvers/MspConnectionPairSolver/MspConnectionPairSolver"
 import type { NetLabelPlacement } from "lib/solvers/NetLabelPlacementSolver/NetLabelPlacementSolver"
 import {
   getCenterFromAnchor,
@@ -9,7 +11,6 @@ import {
   getRectBounds,
 } from "lib/solvers/NetLabelPlacementSolver/SingleNetLabelPlacementSolver/geometry"
 import { tracePathContainsPoint } from "lib/solvers/RailNetLabelCornerPlacementSolver/geometry"
-import type { MspConnectionPairId } from "lib/solvers/MspConnectionPairSolver/MspConnectionPairSolver"
 import type { SolvedTracePath } from "lib/solvers/SchematicTraceLinesSolver/SchematicTraceLinesSolver"
 import type {
   ChipId,
@@ -23,6 +24,7 @@ import {
   getTextBoxBounds,
   rectIntersectsAnyTextBox,
 } from "lib/utils/textBoxBounds"
+import { AvailableNetOrientationObstacleIndex } from "./AvailableNetOrientationObstacleIndex"
 import {
   EPS,
   LABEL_SEARCH_STEP,
@@ -38,8 +40,8 @@ import {
   rangesOverlap,
   rectsOverlap,
   simplifyOrthogonalPath,
-  tracePathIntersectsBounds,
   tracePathCrossesAnyTrace,
+  tracePathIntersectsBounds,
 } from "./geometry"
 import { orderRoutedLabelsBeforeOverlappingPortLabels } from "./orderRoutedLabelsBeforeOverlappingPortLabels"
 import {
@@ -58,7 +60,6 @@ import type {
   EvaluatedCandidate,
 } from "./types"
 import { visualizeAvailableNetOrientationSolver } from "./visualize"
-import { AvailableNetOrientationObstacleIndex } from "./AvailableNetOrientationObstacleIndex"
 
 const LABEL_TRACE_CLEARANCE = 0.1
 const MIN_DOWNWARD_GROUND_RAIL_EXTENSION = 0.2
@@ -626,7 +627,7 @@ export class AvailableNetOrientationSolver extends BaseSolver {
           label,
           labelIndex,
           orientation: orientations[0]!,
-          maxLateralDistance: Math.abs(lateralCandidate.outwardDistance ?? 0),
+          maxConnectorLength: getPathLength(lateralConnectorTrace),
         })
         if (uTurnCandidate) {
           lateralCandidate.selected = false
@@ -1170,16 +1171,20 @@ export class AvailableNetOrientationSolver extends BaseSolver {
    * on its own row without the connector doubling back over the component.
    * Search positions beyond the pin instead: the connector leaves the pin
    * outward, runs laterally past the label body, and turns back into the
-   * label anchor. Only candidates closer than the lateral fallback whose
-   * connector crosses no other net are accepted.
+   * label anchor. Only labels anchored on a pin qualify, because the pin's
+   * side of its component defines the outward direction. A candidate is
+   * accepted when its connector is shorter than the lateral fallback's and
+   * crosses no other net.
    */
   private findValidOutwardUTurnCandidate(params: {
     label: NetLabelPlacement
     labelIndex: number
     orientation: FacingDirection
-    maxLateralDistance: number
+    maxConnectorLength: number
   }): EvaluatedCandidate | null {
-    const { label, labelIndex, orientation, maxLateralDistance } = params
+    const { label, labelIndex, orientation, maxConnectorLength } = params
+    if (!this.isPortOnlyLabel(label)) return null
+
     const direction = dir(orientation)
     const outwardDirection = this.getChipOutwardDirection(label.anchorPoint)
     if (
@@ -1207,7 +1212,10 @@ export class AvailableNetOrientationSolver extends BaseSolver {
 
     for (
       let lateralDistance = labelHalfSpan + LABEL_SEARCH_STEP;
-      lateralDistance < maxLateralDistance - EPS;
+      // The connector is at least this long: out past the label, across, and
+      // one step back into the anchor.
+      minOutwardDistance + lateralDistance + 2 * LABEL_SEARCH_STEP <
+      maxConnectorLength - EPS;
       lateralDistance += LABEL_SEARCH_STEP
     ) {
       for (const sign of [-1, 1]) {
@@ -1244,6 +1252,7 @@ export class AvailableNetOrientationSolver extends BaseSolver {
             labelIndex,
           )
           if (
+            getPathLength(connectorTrace) >= maxConnectorLength - EPS ||
             tracePathCrossesAnyTrace(
               connectorTrace,
               this.traceMap,
