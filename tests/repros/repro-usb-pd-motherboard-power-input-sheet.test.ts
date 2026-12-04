@@ -12,7 +12,10 @@ import inputProblem from "./assets/repro-usb-pd-motherboard-power-input-sheet.in
 // JPD (USB-C), UPDIN (CH224Q PD sink), UIN (TPS16630 eFuse), the 5 V buck and
 // the 3.3 V always-on regulator with their passives: 48 chips, 28 nets.
 test("usb pd motherboard power input sheet", async () => {
-  const solver = new SchematicTracePipelineSolver(inputProblem as InputProblem)
+  const solver = new SchematicTracePipelineSolver(
+    inputProblem as InputProblem,
+    { hideRatsNet: true },
+  )
   solver.solve()
   expect(solver.solved).toBe(true)
 
