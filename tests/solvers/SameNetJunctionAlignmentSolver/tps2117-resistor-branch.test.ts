@@ -92,29 +92,68 @@ function fixture() {
   }
 }
 
-test("R1 runs beside VIN1 before returning to the primary supply", async () => {
+test("R1 joins the VIN1 rail directly above its pin", async () => {
   const input = fixture()
   const solver = new SameNetJunctionAlignmentSolver(input)
   solver.solve()
   await expect(solver).toMatchSolverSnapshot(import.meta.path)
   const traces = solver.getOutput().traces
   const branch = traces.find((t) => t.pinIds.includes(r1.pinId))!
-  expect(branch.tracePath).toEqual([
-    point(primary.x, primary.y),
-    point(r1.x, primary.y),
-    point(r1.x, r1.y),
-  ])
-  expect(tracePathContainsPoint(branch.tracePath, junction)).toBe(false)
+  expect(branch.tracePath).toEqual([junction, point(r1.x, r1.y)])
+  expect(
+    traces.find((t) => t.pinIds.includes(vin.pinId))!.tracePath,
+  ).toContainEqual(junction)
   expect(
     getVisibleTraceLength(input.traces) - getVisibleTraceLength(traces),
-  ).toBeCloseTo(0, 6)
+  ).toBeCloseTo(0.903878, 6)
   for (const pin of [primary, vin, mode, r1])
     expect(traces.some((t) => tracePathContainsPoint(t.tracePath, pin))).toBe(
       true,
     )
 })
 
-test("the full pipeline sends the resistor branch back to the supply", () => {
+test("an existing branch on the detour keeps its connection", () => {
+  const input = fixture()
+  const stub = [point(0.65, 0), point(0.65, -0.4)]
+  const load = { ...r1, chipId: "Load", pinId: "Load.1", ...stub[1] }
+  input.inputProblem.chips.push({
+    chipId: load.chipId,
+    center: point(load.x, load.y - 0.1),
+    width: 0.2,
+    height: 0.2,
+    pins: [load],
+  })
+  input.inputProblem.directConnections.push({
+    pinIds: [primary.pinId, load.pinId],
+  })
+  input.traces.push({ ...trace(load, []), tracePath: stub })
+  const solver = new SameNetJunctionAlignmentSolver(input)
+  solver.solve()
+  const branch = solver
+    .getOutput()
+    .traces.find((t) => t.pinIds.includes(r1.pinId))!
+  expect(tracePathContainsPoint(branch.tracePath, stub[0])).toBe(true)
+})
+
+test("a component between the resistor and the rail keeps the original branch", () => {
+  const input = fixture()
+  input.inputProblem.chips.push({
+    chipId: "obstacle",
+    center: point(r1.x, 0.065),
+    width: 0.1,
+    height: 0.05,
+    pins: [],
+  })
+  const solver = new SameNetJunctionAlignmentSolver(input)
+  solver.solve()
+  const branch = solver
+    .getOutput()
+    .traces.find((t) => t.pinIds.includes(r1.pinId))!
+  expect(tracePathContainsPoint(branch.tracePath, point(r1.x, 0))).toBe(true)
+  expect(tracePathContainsPoint(branch.tracePath, junction)).toBe(false)
+})
+
+test("the full pipeline routes a single vertical branch to a stepped supply rail", () => {
   const chip = (
     chipId: string,
     pin: ReturnType<typeof point>,
@@ -156,10 +195,23 @@ test("the full pipeline sends the resistor branch back to the supply", () => {
   const traces = solver.netLabelToTraceSolver!.getOutput().traces
   expect(traces).toHaveLength(3)
   const branch = traces.find((t) => t.pinIds.includes("R1.1"))!
-  expect(branch.tracePath).toEqual([
-    point(0.7, -1.5),
-    point(0.7, 0),
-    point(0, 0),
-  ])
-  expect(getVisibleTraceLength(traces)).toBeCloseTo(4.92, 6)
+  expect(branch.tracePath).toEqual([point(0.7, -1.5), point(0.7, 0.13)])
+  expect(getVisibleTraceLength(traces)).toBeCloseTo(4.63, 6)
+})
+
+test("reversing the R1 trace retains its pin-to-junction direction", () => {
+  const input = fixture()
+  const branch = input.traces[1]
+  branch.pins.reverse()
+  branch.pinIds.reverse()
+  branch.tracePath.reverse()
+  input.traces = input.traces.filter((t) =>
+    t.pins.every((pin) => pin.pinId !== mode.pinId),
+  )
+  const solver = new SameNetJunctionAlignmentSolver(input)
+  solver.solve()
+  expect(
+    solver.getOutput().traces.find((t) => t.pinIds.includes(r1.pinId))!
+      .tracePath,
+  ).toEqual([point(r1.x, r1.y), junction])
 })

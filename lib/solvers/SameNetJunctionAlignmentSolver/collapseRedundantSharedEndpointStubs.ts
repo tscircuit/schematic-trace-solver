@@ -27,11 +27,11 @@ const getPathFromSharedPin = ({
   const tracePath = simplifyPath(trace.tracePath)
   const sharedPin = trace.pins.find((pin) => pin.pinId === sharedPinId)
   if (!sharedPin) return null
-  const pathFromSharedPin =
-    trace.pins[0]?.pinId === sharedPinId ? tracePath : tracePath.reverse()
-  return pointsEqual(pathFromSharedPin[0]!, sharedPin)
-    ? pathFromSharedPin
-    : null
+  const startsAtSharedPin = trace.pins[0]?.pinId === sharedPinId
+  // A branch already trimmed to a tee has no shared pin stub to collapse.
+  const endpoint = startsAtSharedPin ? tracePath[0] : tracePath.at(-1)
+  if (!endpoint || !pointsEqual(endpoint, sharedPin)) return null
+  return startsAtSharedPin ? tracePath : tracePath.reverse()
 }
 
 const traceCanLoseSharedPrefix = ({
