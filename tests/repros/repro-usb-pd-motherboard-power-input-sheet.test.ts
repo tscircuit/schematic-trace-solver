@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { countPathIntersections } from "lib/solvers/Example28Solver/geometry"
 import { SchematicTracePipelineSolver } from "lib/solvers/SchematicTracePipelineSolver/SchematicTracePipelineSolver"
 import type { InputProblem } from "lib/types/InputProblem"
 import "tests/fixtures/matcher"
@@ -14,6 +15,24 @@ test("usb pd motherboard power input sheet", async () => {
   const solver = new SchematicTracePipelineSolver(inputProblem as InputProblem)
   solver.solve()
   expect(solver.solved).toBe(true)
+
+  // L5V's BUCK5_SW pin is on the bottom of the inductor, and the net's label
+  // may only face up. The label turns around just below the pin instead of
+  // moving past R5VFB1 and R5VFB2, so its connector crosses no other net.
+  const { traces } = solver.netLabelToTraceSolver!.getOutput()
+  const inductorLabelConnector = traces.find(
+    (trace) =>
+      trace.pinIds.length === 1 && trace.pinIds[0] === "schematic_port_128",
+  )!
+  expect(inductorLabelConnector).toBeDefined()
+  for (const trace of traces) {
+    if (trace.globalConnNetId === inductorLabelConnector.globalConnNetId) {
+      continue
+    }
+    expect(
+      countPathIntersections(inductorLabelConnector.tracePath, trace.tracePath),
+    ).toBe(0)
+  }
 
   // Core uses source net names as netId. Supply display text only after routing
   // so snapshot labels are readable without affecting any solver decisions.
