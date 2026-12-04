@@ -2,6 +2,7 @@ import type { Point } from "@tscircuit/math-utils"
 import type { GraphicsObject } from "graphics-debug"
 import { ChipObstacleSpatialIndex } from "lib/data-structures/ChipObstacleSpatialIndex"
 import { BaseSolver } from "lib/solvers/BaseSolver/BaseSolver"
+import { getPathLength } from "lib/solvers/Example28Solver/geometry"
 import type { NetLabelPlacement } from "lib/solvers/NetLabelPlacementSolver/NetLabelPlacementSolver"
 import {
   getCenterFromAnchor,
@@ -605,7 +606,36 @@ export class AvailableNetOrientationSolver extends BaseSolver {
       orientations[0]!,
       labelIndex,
     )
-    if (lateralCandidate) return lateralCandidate
+    if (lateralCandidate) {
+      // The nearest free lateral column can sit past neighbouring components,
+      // so its connector runs through their traces. A label whose pin faces
+      // away from the required orientation can instead turn around just
+      // outside the pin, which keeps the connector local.
+      const lateralConnectorTrace = this.getCandidateConnectorTrace(
+        label,
+        lateralCandidate,
+        labelIndex,
+      )
+      if (
+        tracePathCrossesAnyTrace(
+          lateralConnectorTrace,
+          this.traceMap,
+          label.globalConnNetId,
+        )
+      ) {
+        const uTurnCandidate = this.findValidOutwardUTurnCandidate({
+          label,
+          labelIndex,
+          orientation: orientations[0]!,
+          maxConnectorLength: getPathLength(lateralConnectorTrace),
+        })
+        if (uTurnCandidate) {
+          lateralCandidate.selected = false
+          return uTurnCandidate
+        }
+      }
+      return lateralCandidate
+    }
 
     // Wire crossings are allowed when no alternative placement is clear.
     // Preserve the required orientation instead of leaving an invalid label.
@@ -1136,6 +1166,111 @@ export class AvailableNetOrientationSolver extends BaseSolver {
     return null
   }
 
+  /**
+   * A pin that faces away from the required orientation cannot hold the label
+   * on its own row without the connector doubling back over the component.
+   * Search positions beyond the pin instead: the connector leaves the pin
+   * outward, runs laterally past the label body, and turns back into the
+   * label anchor. Only labels anchored on a pin qualify, because the pin's
+   * side of its component defines the outward direction. A candidate is
+   * accepted when its connector is shorter than the lateral fallback's and
+   * crosses no other net.
+   */
+  private findValidOutwardUTurnCandidate(params: {
+    label: NetLabelPlacement
+    labelIndex: number
+    orientation: FacingDirection
+    maxConnectorLength: number
+  }): EvaluatedCandidate | null {
+    const { label, labelIndex, orientation, maxConnectorLength } = params
+    if (!this.isPortOnlyLabel(label)) return null
+
+    const direction = dir(orientation)
+    const outwardDirection = this.getChipOutwardDirection(label.anchorPoint)
+    if (
+      outwardDirection.x !== -direction.x ||
+      outwardDirection.y !== -direction.y
+    ) {
+      return null
+    }
+
+    const { width, height } = this.createCandidate(
+      label,
+      label.anchorPoint,
+      orientation,
+    )
+    const isVerticalLabel = isYOrientation(orientation)
+    const labelLength = isVerticalLabel ? height : width
+    const labelHalfSpan = (isVerticalLabel ? width : height) / 2
+    const lateralDir: Point = {
+      x: isVerticalLabel ? 1 : 0,
+      y: isVerticalLabel ? 0 : 1,
+    }
+    const minOutwardDistance = labelLength + LABEL_SEARCH_STEP
+    const maxOutwardDistance =
+      minOutwardDistance + this.getSearchDistanceLimit(label, orientation)
+
+    for (
+      let lateralDistance = labelHalfSpan + LABEL_SEARCH_STEP;
+      // The connector is at least this long: out past the label, across, and
+      // one step back into the anchor.
+      minOutwardDistance + lateralDistance + 2 * LABEL_SEARCH_STEP <
+      maxConnectorLength - EPS;
+      lateralDistance += LABEL_SEARCH_STEP
+    ) {
+      for (const sign of [-1, 1]) {
+        const lateralOffset = sign * lateralDistance
+        for (
+          let outwardDistance = minOutwardDistance;
+          outwardDistance <= maxOutwardDistance + EPS;
+          outwardDistance += LABEL_SEARCH_STEP
+        ) {
+          const anchorPoint = {
+            x:
+              label.anchorPoint.x +
+              lateralDir.x * lateralOffset +
+              outwardDirection.x * outwardDistance,
+            y:
+              label.anchorPoint.y +
+              lateralDir.y * lateralOffset +
+              outwardDirection.y * outwardDistance,
+          }
+          const result = this.evaluateCandidate(
+            this.createCandidate(label, anchorPoint, orientation),
+            label,
+            labelIndex,
+            "outward-u-turn",
+            outwardDistance,
+            lateralOffset,
+          )
+          this.recordCandidateResult(result)
+          if (result.status !== "valid") continue
+
+          const connectorTrace = this.getCandidateConnectorTrace(
+            label,
+            result,
+            labelIndex,
+          )
+          if (
+            getPathLength(connectorTrace) >= maxConnectorLength - EPS ||
+            tracePathCrossesAnyTrace(
+              connectorTrace,
+              this.traceMap,
+              label.globalConnNetId,
+            )
+          ) {
+            continue
+          }
+
+          result.selected = true
+          return result
+        }
+      }
+    }
+
+    return null
+  }
+
   private findValidCandidateInShiftColumn(params: {
     label: NetLabelPlacement
     labelIndex: number
@@ -1282,6 +1417,31 @@ export class AvailableNetOrientationSolver extends BaseSolver {
         candidate.connectorSource,
         candidate.anchorPoint,
         candidate.orientation,
+      )
+    }
+
+    if (candidate.phase === "outward-u-turn") {
+      // Bend one step beyond the label anchor so the connector enters the
+      // label from behind instead of passing through its body.
+      const orientDir = dir(candidate.orientation)
+      const bendPoint = {
+        x: candidate.anchorPoint.x - orientDir.x * LABEL_SEARCH_STEP,
+        y: candidate.anchorPoint.y - orientDir.y * LABEL_SEARCH_STEP,
+      }
+      return simplifyOrthogonalPath(
+        isYOrientation(candidate.orientation)
+          ? [
+              label.anchorPoint,
+              { x: label.anchorPoint.x, y: bendPoint.y },
+              bendPoint,
+              candidate.anchorPoint,
+            ]
+          : [
+              label.anchorPoint,
+              { x: bendPoint.x, y: label.anchorPoint.y },
+              bendPoint,
+              candidate.anchorPoint,
+            ],
       )
     }
 
