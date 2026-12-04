@@ -42,6 +42,7 @@ import {
 } from "./findNearestSharedPinExitRail"
 import { collapseRedundantSharedEndpointStubs } from "./collapseRedundantSharedEndpointStubs"
 import { collapseSameNetCycles } from "./collapseSameNetCycles"
+import { shortenBranchesOntoFacingRails } from "./shortenBranchesOntoFacingRails"
 import { getSharedPin } from "./getSharedPin"
 
 interface AlignSameNetJunctionsInput {
@@ -1680,8 +1681,26 @@ export const alignSameNetJunctions = ({
     traces: outputTraces,
     netLabelPlacements: outputNetLabelPlacements,
   })
-  outputTraces = collapseRedundantSharedEndpointStubs({
+  const shortened = shortenBranchesOntoFacingRails({
     traces: cycleCollapse.traces,
+    netLabelConnectorTraceIds,
+    isClear: (branch, tracePath, traces) =>
+      candidateIsClear({
+        originalTrace: branch,
+        candidateTrace: { ...branch, tracePath },
+        traces,
+        inputProblem,
+        originalNetLabelPlacements: cycleCollapse.netLabelPlacements,
+        candidateNetLabelPlacements: cycleCollapse.netLabelPlacements,
+        attachedLabelIndexes: getAttachedLabelIndexes(
+          branch,
+          cycleCollapse.netLabelPlacements,
+        ),
+      }),
+  })
+  alignedJunctionCount += shortened.shortenedCount
+  outputTraces = collapseRedundantSharedEndpointStubs({
+    traces: shortened.traces,
     netLabelPlacements: cycleCollapse.netLabelPlacements,
     netLabelConnectorTraceIds,
     multiPinNetPinIds: getMultiPinNetPinIds(inputProblem),
