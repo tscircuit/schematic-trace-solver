@@ -30,6 +30,43 @@ const getInlineBounds = (placement: InlineNetLabelPlacement): Bounds => {
   }
 }
 
+const isHorizontalOrientation = (orientation: FacingDirection) =>
+  orientation === "x-" || orientation === "x+"
+
+/**
+ * The stub an inline terminal label is drawn on occupies space just like its
+ * text: an anchored label lying across the stub hides the wire the inline
+ * label names.
+ *
+ * Only segments running along `orientation` are returned. A label pushed
+ * outward slides off the end of such a stub, so the push is bounded by the
+ * stub's length. A stub running across the push direction is not left behind
+ * by moving outward; it stays with the inline blocking checks.
+ */
+const getInlineStubBoundsAlong = (
+  placement: InlineNetLabelPlacement,
+  orientation: FacingDirection,
+): Bounds[] => {
+  const path = placement.stubTracePath
+  if (!path) return []
+  const horizontal = isHorizontalOrientation(orientation)
+  const bounds: Bounds[] = []
+  for (let index = 0; index < path.length - 1; index++) {
+    const start = path[index]!
+    const end = path[index + 1]!
+    const segmentIsHorizontal = Math.abs(start.y - end.y) <= POINT_EPSILON
+    const segmentIsVertical = Math.abs(start.x - end.x) <= POINT_EPSILON
+    if (horizontal ? !segmentIsHorizontal : !segmentIsVertical) continue
+    bounds.push({
+      minX: Math.min(start.x, end.x),
+      maxX: Math.max(start.x, end.x),
+      minY: Math.min(start.y, end.y),
+      maxY: Math.max(start.y, end.y),
+    })
+  }
+  return bounds
+}
+
 const pointsEqual = (a: Point, b: Point) =>
   Math.abs(a.x - b.x) <= POINT_EPSILON && Math.abs(a.y - b.y) <= POINT_EPSILON
 
@@ -84,7 +121,7 @@ const getRequiredOutwardDistance = (
     const labelBounds = getAnchoredNetLabelRenderedBounds(
       moveLabel(label, label.orientation, distance),
     )
-    const horizontal = label.orientation === "x-" || label.orientation === "x+"
+    const horizontal = isHorizontalOrientation(label.orientation)
     const overlapping = inlineBounds.filter((bounds) =>
       boundsOverlap(labelBounds, {
         minX: bounds.minX - (horizontal ? LABEL_CLEARANCE : 0),
@@ -319,7 +356,8 @@ const getContiguousLabelGroup = ({
 }
 
 /**
- * Pushes conventional endpoint labels past nearby inline label text.
+ * Pushes conventional endpoint labels past nearby inline label text and past
+ * inline terminal stubs that run alongside them.
  *
  * Contiguous conventional labels on the same component side move as a group,
  * keeping their connector tips aligned. When that new column encounters
@@ -352,7 +390,22 @@ export const pushAnchoredNetLabelsAwayFromInlineLabels = ({
     tracePath: trace.tracePath.map((point) => ({ ...point })),
   }))
   const outputLabels = netLabelPlacements.map((label) => ({ ...label }))
-  const inlineBounds = inlineNetLabelPlacements.map(getInlineBounds)
+  const inlineTextBounds = inlineNetLabelPlacements.map(getInlineBounds)
+  const inlineBoundsByOrientation = new Map<FacingDirection, Bounds[]>()
+  /** Inline label text plus the stubs a label facing `orientation` can clear. */
+  const getInlineBoundsFor = (orientation: FacingDirection) => {
+    let bounds = inlineBoundsByOrientation.get(orientation)
+    if (!bounds) {
+      bounds = [
+        ...inlineTextBounds,
+        ...inlineNetLabelPlacements.flatMap((placement) =>
+          getInlineStubBoundsAlong(placement, orientation),
+        ),
+      ]
+      inlineBoundsByOrientation.set(orientation, bounds)
+    }
+    return bounds
+  }
   const pinMap = getPinMap(inputProblem)
   const chipIdByPinId = new Map<string, string>()
   for (const chip of inputProblem.chips) {
@@ -366,6 +419,7 @@ export const pushAnchoredNetLabelsAwayFromInlineLabels = ({
     triggerIndex++
   ) {
     const trigger = outputLabels[triggerIndex]!
+    const inlineBounds = getInlineBoundsFor(trigger.orientation)
     const distance = getRequiredOutwardDistance(trigger, inlineBounds)
     if (distance <= POINT_EPSILON || distance > MAX_OUTWARD_DISTANCE) continue
 
