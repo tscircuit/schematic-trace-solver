@@ -1,0 +1,190 @@
+{
+ "chips": [
+  {
+   "chipId": "schematic_component_0",
+   "center": {
+    "x": 0,
+    "y": 0
+   },
+   "width": 2.3,
+   "height": 2.4000000000000004,
+   "pins": [
+    {
+     "pinId": "schematic_port_0",
+     "displayName": "CP",
+     "x": -1.15,
+     "y": -0.1,
+     "_facingDirection": "x-"
+    },
+    {
+     "pinId": "schematic_port_1",
+     "displayName": "D",
+     "x": -1.15,
+     "y": 0.1,
+     "_facingDirection": "x-"
+    },
+    {
+     "pinId": "schematic_port_2",
+     "displayName": "N_Q",
+     "x": 1.15,
+     "y": -0.1,
+     "_facingDirection": "x+"
+    },
+    {
+     "pinId": "schematic_port_3",
+     "displayName": "GND",
+     "x": 0.1,
+     "y": -1.2000000000000002,
+     "_facingDirection": "y-"
+    },
+    {
+     "pinId": "schematic_port_4",
+     "displayName": "Q",
+     "x": 1.15,
+     "y": 0.1,
+     "_facingDirection": "x+"
+    },
+    {
+     "pinId": "schematic_port_5",
+     "displayName": "R_D",
+     "x": -0.1,
+     "y": -1.2000000000000002,
+     "_facingDirection": "y-"
+    },
+    {
+     "pinId": "schematic_port_6",
+     "displayName": "S_D",
+     "x": -0.1,
+     "y": 1.2000000000000002,
+     "_facingDirection": "y+"
+    },
+    {
+     "pinId": "schematic_port_7",
+     "displayName": "VCC",
+     "x": 0.1,
+     "y": 1.2000000000000002,
+     "_facingDirection": "y+"
+    }
+   ]
+  }
+ ],
+ "directConnections": [],
+ "netConnections": [
+  {
+   "netId": "PORT_ARM",
+   "isGround": false,
+   "netLabelWidth": 1.08,
+   "anchoredNetLabelWidth": 1.08,
+   "allowInlineNetLabel": true,
+   "inlineNetLabelHeight": 0.12,
+   "inlineNetLabelWidth": 0.72,
+   "pinIds": [
+    "schematic_port_0"
+   ]
+  },
+  {
+   "netId": "V3V3_AON",
+   "isGround": false,
+   "netLabelWidth": 0.42,
+   "netLabelHeight": 1.08,
+   "pinIds": [
+    "schematic_port_1",
+    "schematic_port_6",
+    "schematic_port_7"
+   ]
+  },
+  {
+   "netId": "PORT_HW_EN_N",
+   "isGround": false,
+   "netLabelWidth": 1.56,
+   "anchoredNetLabelWidth": 1.56,
+   "allowInlineNetLabel": true,
+   "inlineNetLabelHeight": 0.12,
+   "inlineNetLabelWidth": 1.04,
+   "pinIds": [
+    "schematic_port_2"
+   ]
+  },
+  {
+   "netId": "GND",
+   "isGround": true,
+   "netLabelWidth": 0.42,
+   "netLabelHeight": 0.48,
+   "pinIds": [
+    "schematic_port_3"
+   ]
+  },
+  {
+   "netId": "PORT_HW_EN",
+   "isGround": false,
+   "netLabelWidth": 1.32,
+   "anchoredNetLabelWidth": 1.32,
+   "allowInlineNetLabel": true,
+   "inlineNetLabelHeight": 0.12,
+   "inlineNetLabelWidth": 0.88,
+   "pinIds": [
+    "schematic_port_4"
+   ]
+  },
+  {
+   "netId": "KILL_N",
+   "isGround": false,
+   "netLabelWidth": 0.84,
+   "anchoredNetLabelWidth": 0.84,
+   "allowInlineNetLabel": true,
+   "inlineNetLabelHeight": 0.12,
+   "inlineNetLabelWidth": 0.56,
+   "pinIds": [
+    "schematic_port_5"
+   ]
+  }
+ ],
+ "textBoxes": [
+  {
+   "chipId": "schematic_component_0",
+   "center": {
+    "x": 1.7887,
+    "y": 1.15
+   },
+   "width": 1.8773999999999997,
+   "height": 0.18000000000000016,
+   "text": "74LVC1G74DP-Q100H"
+  },
+  {
+   "chipId": "schematic_component_0",
+   "center": {
+    "x": 1.21,
+    "y": 0.9150000000000001
+   },
+   "width": 0.8399999999999999,
+   "height": 0.2500000000000002,
+   "text": "ULATCH"
+  }
+ ],
+ "availableNetLabelOrientations": {
+  "V3V3_AON": [
+   "y+"
+  ],
+  "PORT_ARM": [
+   "x-",
+   "x+"
+  ],
+  "KILL_N": [
+   "x-",
+   "x+"
+  ],
+  "PORT_HW_EN": [
+   "x-",
+   "x+"
+  ],
+  "PORT_HW_EN_N": [
+   "x-",
+   "x+"
+  ],
+  "GND": [
+   "y-"
+  ]
+ },
+ "maxMspPairDistance": 2.4,
+ "_hideRatsNet": false
+}
