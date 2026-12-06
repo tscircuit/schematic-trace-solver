@@ -81,6 +81,7 @@ export class AvailableNetOrientationSolver extends BaseSolver {
 
   blockedStandaloneLabelIndex: number | null = null
   blockedStandaloneLabelTargetAnchorX: number | null = null
+  private onlyLabelIndices?: Set<number>
   private traceMap: Record<string, SolvedTracePath>
   private chipObstacleSpatialIndex: ChipObstacleSpatialIndex
   private maxSearchDistance: number
@@ -107,6 +108,9 @@ export class AvailableNetOrientationSolver extends BaseSolver {
       traces: this.traces,
     })
     this.crowdedPortOnlyLabelIndices = this.getCrowdedPortOnlyLabelIndices()
+    this.onlyLabelIndices = params.onlyLabelIndices
+      ? new Set(params.onlyLabelIndices)
+      : undefined
     this.queuedLabelIndices = this.getProcessableLabelIndices()
     this.setCurrentLabel(this.queuedLabelIndices[0] ?? null)
   }
@@ -143,6 +147,7 @@ export class AvailableNetOrientationSolver extends BaseSolver {
     const indices: number[] = []
 
     for (let i = 0; i < this.outputNetLabelPlacements.length; i++) {
+      if (this.onlyLabelIndices && !this.onlyLabelIndices.has(i)) continue
       if (this.shouldProcessLabel(this.outputNetLabelPlacements[i]!, i)) {
         indices.push(i)
       }

@@ -36,6 +36,7 @@ import { TraceElbowTransitionSimplificationSolver } from "../TraceElbowTransitio
 import { InlineNetLabelSolver } from "../InlineNetLabelSolver/InlineNetLabelSolver"
 import { NetLabelToTraceSolver } from "../NetLabelToTraceSolver/NetLabelToTraceSolver"
 import { findPerpendicularPathCrossings } from "../TraceCleanupSolver/sub-solver/findIntersectionsWithObstacles"
+import { recoverFailedMultiIslandNetLabels } from "./recoverFailedMultiIslandNetLabels"
 
 type PipelineStep<T extends new (...args: any[]) => BaseSolver> = {
   solverName: string
@@ -634,16 +635,30 @@ export class SchematicTracePipelineSolver extends BaseSolver {
     definePipelineStep(
       "inlineDirectTraceRecoverySolver",
       NetLabelToTraceSolver,
-      (instance) => [
-        {
+      (instance) => {
+        const alignedOutput =
+          instance.sameNetJunctionAlignmentSolver!.getOutput()
+        const recovered = recoverFailedMultiIslandNetLabels({
           inputProblem: instance.inputProblem,
-          ...instance.sameNetJunctionAlignmentSolver!.getOutput(),
-          inlineNetLabelPlacements: [] as [],
+          traces: alignedOutput.traces,
+          netLabelPlacements: alignedOutput.netLabelPlacements,
+          failedGroups: instance.netLabelPlacementSolver!.failedGroups,
+          groupCountByGlobalNet:
+            instance.netLabelPlacementSolver!.groupCountByGlobalNet,
           netLabelConnectorTraceIds:
             instance.availableNetOrientationSolver!.netLabelConnectorTraceIds,
-        },
-        { onlyInlineConnections: true },
-      ],
+        })
+        return [
+          {
+            inputProblem: instance.inputProblem,
+            ...recovered,
+            inlineNetLabelPlacements: [] as [],
+            netLabelConnectorTraceIds:
+              instance.availableNetOrientationSolver!.netLabelConnectorTraceIds,
+          },
+          { onlyInlineConnections: true },
+        ]
+      },
     ),
     definePipelineStep(
       "inlineNetLabelSolver",

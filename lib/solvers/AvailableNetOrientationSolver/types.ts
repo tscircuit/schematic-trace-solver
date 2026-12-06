@@ -8,6 +8,7 @@ export interface AvailableNetOrientationSolverParams {
   inputProblem: InputProblem
   traces: SolvedTracePath[]
   netLabelPlacements: NetLabelPlacement[]
+  onlyLabelIndices?: number[]
 }
 
 export type Bounds = {
