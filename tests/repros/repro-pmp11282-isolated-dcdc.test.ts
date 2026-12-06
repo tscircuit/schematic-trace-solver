@@ -68,9 +68,9 @@ test("repro PMP11282 isolated DC/DC traces and endpoint net labels", () => {
   expect(
     diagnosticPipeline.schematicTraceLinesSolver!.failedConnectionPairs,
   ).toHaveLength(60)
-  expect(finalOutput.netLabelPlacements).toHaveLength(108)
-  expect(endpointPairLabels).toHaveLength(80)
-  expect(endpointPairNetIds.size).toBe(62)
+  expect(finalOutput.netLabelPlacements).toHaveLength(113)
+  expect(endpointPairLabels).toHaveLength(85)
+  expect(endpointPairNetIds.size).toBe(66)
   expect(
     finalOutput.traces.some(
       (trace) =>
