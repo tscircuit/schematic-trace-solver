@@ -294,3 +294,130 @@ test("moves a contiguous label row together and shoves an anchored obstacle", ()
     ),
   ).toHaveLength(3)
 })
+
+// A rail label points up from the rail corner, across the signal pin's row,
+// and sits 0.02 short of its clearance from the inline text below it. Clearing
+// it shoves the signal label up the component side, with a connector from its
+// pin.
+const createRailLabelPushFixture = ({
+  hasPinAboveSignal,
+}: {
+  hasPinAboveSignal: boolean
+}) => {
+  const inputProblem: InputProblem = {
+    chips: [
+      {
+        chipId: "U1",
+        center: { x: 0, y: 0 },
+        width: 2,
+        height: 2,
+        pins: [
+          ...(hasPinAboveSignal
+            ? [
+                {
+                  pinId: "U1.above",
+                  x: -1,
+                  y: 0.2,
+                  _facingDirection: "x-" as const,
+                },
+              ]
+            : []),
+          { pinId: "U1.signal", x: -1, y: 0, _facingDirection: "x-" },
+          { pinId: "U1.vdd1", x: -1, y: -0.2, _facingDirection: "x-" },
+          { pinId: "U1.inline", x: -1, y: -0.4, _facingDirection: "x-" },
+          { pinId: "U1.vdd2", x: -1, y: -0.6, _facingDirection: "x-" },
+        ],
+      },
+    ],
+    directConnections: [],
+    netConnections: [],
+    availableNetLabelOrientations: {},
+  }
+  const netLabelPlacements: NetLabelPlacement[] = [
+    {
+      globalConnNetId: "vcc-net",
+      netId: "VCC",
+      mspConnectionPairIds: ["vcc-rail"],
+      pinIds: ["U1.vdd2", "U1.vdd1"],
+      orientation: "y+",
+      anchorPoint: { x: -1.58, y: -0.2 },
+      center: { x: -1.58, y: 0.01 },
+      width: 0.48,
+      height: 0.42,
+    },
+    {
+      globalConnNetId: "signal-net",
+      netId: "SIGNAL",
+      mspConnectionPairIds: [],
+      pinIds: ["U1.signal"],
+      orientation: "x-",
+      anchorPoint: { x: -1, y: 0 },
+      center: { x: -1.72, y: 0 },
+      width: 1.44,
+      height: 0.2,
+    },
+  ]
+  const traces: SolvedTracePath[] = [
+    {
+      mspPairId: "vcc-rail",
+      dcConnNetId: "vcc-net",
+      globalConnNetId: "vcc-net",
+      pins: [] as any,
+      tracePath: [
+        { x: -1, y: -0.6 },
+        { x: -1.58, y: -0.6 },
+        { x: -1.58, y: -0.2 },
+        { x: -1, y: -0.2 },
+      ],
+      mspConnectionPairIds: ["vcc-rail"],
+      pinIds: ["U1.vdd2", "U1.vdd1"],
+    },
+  ]
+  const inlineNetLabelPlacements: InlineNetLabelPlacement[] = [
+    {
+      globalConnNetId: "inline-net",
+      netId: "XC2",
+      pinIds: ["U1.inline"],
+      stubTracePath: [
+        { x: -1, y: -0.4 },
+        { x: -1.5, y: -0.4 },
+      ],
+      axis: "x",
+      anchorPoint: { x: -1.27, y: -0.4 },
+      center: { x: -1.27, y: -0.29 },
+      width: 0.32,
+      height: 0.12,
+      side: "y+",
+    },
+  ]
+  return { inputProblem, netLabelPlacements, traces, inlineNetLabelPlacements }
+}
+
+test("shoves a pin label along the component side when no pin is in the way", () => {
+  const fixture = createRailLabelPushFixture({ hasPinAboveSignal: false })
+  const output = pushAnchoredNetLabelsAwayFromInlineLabels(fixture)
+  const signalPin = fixture.inputProblem.chips[0]!.pins.find(
+    (pin) => pin.pinId === "U1.signal",
+  )!
+  const signalLabel = output.netLabelPlacements[1]!
+  const signalConnector = output.traces.find((trace) =>
+    trace.pinIds.includes("U1.signal"),
+  )!
+
+  expect(output.movedLabelCount).toBe(2)
+  expect(signalLabel.anchorPoint.x).toBe(signalPin.x)
+  expect(signalLabel.anchorPoint.y).toBeGreaterThan(signalPin.y)
+  expect(signalConnector.tracePath).toEqual([
+    { x: signalPin.x, y: signalPin.y },
+    signalLabel.anchorPoint,
+  ])
+})
+
+test("leaves labels in place when a shoved label's connector would pass through another pin", () => {
+  const fixture = createRailLabelPushFixture({ hasPinAboveSignal: true })
+  const output = pushAnchoredNetLabelsAwayFromInlineLabels(fixture)
+
+  expect(output.movedLabelCount).toBe(0)
+  expect(output.netLabelPlacements).toEqual(fixture.netLabelPlacements)
+  expect(output.traces).toEqual(fixture.traces)
+})

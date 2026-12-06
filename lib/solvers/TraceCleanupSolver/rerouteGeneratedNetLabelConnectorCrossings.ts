@@ -1,5 +1,8 @@
-import type { Bounds } from "@tscircuit/math-utils"
-import { getPathLength } from "lib/solvers/Example28Solver/geometry"
+import type { Bounds, Point } from "@tscircuit/math-utils"
+import {
+  countPathIntersections,
+  getPathLength,
+} from "lib/solvers/Example28Solver/geometry"
 import type { NetLabelPlacement } from "lib/solvers/NetLabelPlacementSolver/NetLabelPlacementSolver"
 import { getRectBounds } from "lib/solvers/NetLabelPlacementSolver/SingleNetLabelPlacementSolver/geometry"
 import { tracePathContainsPoint } from "lib/solvers/RailNetLabelCornerPlacementSolver/geometry"
@@ -7,7 +10,10 @@ import type { SolvedTracePath } from "lib/solvers/SchematicTraceLinesSolver/Sche
 import { isPathCollidingWithObstacles } from "lib/solvers/SchematicTraceLinesSolver/SchematicTraceSingleLineSolver2/collisions"
 import { getObstacleRects } from "lib/solvers/SchematicTraceLinesSolver/SchematicTraceSingleLineSolver2/rect"
 import type { InputProblem } from "lib/types/InputProblem"
-import { doesPathCoincideWithTraces } from "lib/utils/doesPathCoincideWithTraces"
+import {
+  doesPathCoincideWithTraces,
+  doesPathOverlapTraceStrokes,
+} from "lib/utils/doesPathCoincideWithTraces"
 import { countTurns } from "./countTurns"
 import { getInteriorShortcutPaths } from "./getInteriorShortcutPaths"
 import { hasCollisionsWithLabels } from "./hasCollisionsWithLabels"
@@ -139,6 +145,19 @@ export const rerouteGeneratedNetLabelConnectorCrossings = ({
             : label.globalConnNetId !== trace.globalConnNetId
         })
         .map((label) => getRectBounds(label.center, label.width, label.height))
+      // A trace drawn along the connector cannot always leave it without
+      // crossing it. Clearing the shared run is worth keeping its crossings.
+      const runsAlongConnector = doesPathOverlapTraceStrokes(trace.tracePath, [
+        crossing.connector,
+      ])
+      const clearsSharedRunWithoutNewCrossings = (path: Point[]) =>
+        runsAlongConnector &&
+        !doesPathOverlapTraceStrokes(path, foreignTraces) &&
+        foreignTraces.every(
+          (foreignTrace) =>
+            countPathIntersections(path, foreignTrace.tracePath) <=
+            countPathIntersections(trace.tracePath, foreignTrace.tracePath),
+        )
 
       return generatePerpendicularTraceDetours({
         trace,
@@ -167,8 +186,9 @@ export const rerouteGeneratedNetLabelConnectorCrossings = ({
               componentAndTextObstacles,
             ) &&
             !hasCollisionsWithLabels(candidate.path, foreignLabelBounds) &&
-            !isPathColliding(candidate.path, foreignTraces, trace.mspPairId)
-              .isColliding &&
+            (!isPathColliding(candidate.path, foreignTraces, trace.mspPairId)
+              .isColliding ||
+              clearsSharedRunWithoutNewCrossings(candidate.path)) &&
             !doesPathCoincideWithTraces(candidate.path, foreignTraces),
         )
         .map((candidate) => ({

@@ -542,10 +542,12 @@ export class SchematicTracePipelineSolver extends BaseSolver {
       (instance) => {
         const collisionOutput =
           instance.netLabelTraceCollisionSolver!.getOutput()
+        // Earlier simplification passes may have reshaped a reroute. Their
+        // output carries each reroute's current geometry.
         const completedReroutes = [
-          ...instance.traceLabelOverlapAvoidanceSolver!.getOutput()
+          ...instance.traceElbowTransitionSimplificationSolver!.getOutput()
             .completedReroutes,
-          ...instance.preAlignmentNetLabelTraceCollisionSolver!.getOutput()
+          ...instance.preAlignmentTraceElbowTransitionSimplificationSolver!.getOutput()
             .completedReroutes,
           ...collisionOutput.completedReroutes,
         ]
@@ -649,20 +651,14 @@ export class SchematicTracePipelineSolver extends BaseSolver {
       (instance) => {
         const recoveredOutput =
           instance.inlineDirectTraceRecoverySolver!.getOutput()
-        const completedReroutes = [
-          ...instance.traceLabelOverlapAvoidanceSolver!.getOutput()
-            .completedReroutes,
-          ...instance.preAlignmentNetLabelTraceCollisionSolver!.getOutput()
-            .completedReroutes,
-          ...instance.netLabelTraceCollisionSolver!.getOutput()
-            .completedReroutes,
-        ]
         return [
           {
             inputProblem: instance.inputProblem,
             traces: recoveredOutput.traces,
             netLabelPlacements: recoveredOutput.netLabelPlacements,
-            completedReroutes,
+            completedReroutes:
+              instance.finalTraceElbowTransitionSimplificationSolver!.getOutput()
+                .completedReroutes,
             resolveTraceCollisions: true,
             netLabelConnectorTraceIds:
               instance.availableNetOrientationSolver!.netLabelConnectorTraceIds,
