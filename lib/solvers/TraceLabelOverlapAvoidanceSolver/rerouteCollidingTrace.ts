@@ -23,11 +23,18 @@ import { simplifyPath } from "../TraceCleanupSolver/simplifyPath"
 export const generateRerouteCandidates = ({
   trace,
   label,
+  detourObstacleBounds,
   paddingBuffer,
   detourCount,
 }: {
   trace: SolvedTracePath
   label: NetLabelPlacement
+  detourObstacleBounds?: {
+    minX: number
+    maxX: number
+    minY: number
+    maxY: number
+  }
   problem: InputProblem
   paddingBuffer: number
   detourCount: number
@@ -46,21 +53,25 @@ export const generateRerouteCandidates = ({
     maxY: labelBoundsRaw.maxY,
     chipId: `netlabel-${label.netId}`,
   }
+  const detourBounds = detourObstacleBounds
+    ? { ...detourObstacleBounds, chipId: labelBounds.chipId }
+    : labelBounds
 
   const fourPointCandidates = generateFourPointDetourCandidates({
     initialTrace,
     label,
     labelBounds,
+    detourBounds,
     paddingBuffer,
     detourCount,
   })
 
   const effectivePadding = paddingBuffer + detourCount * paddingBuffer
   const paddedLabelBounds = {
-    minX: labelBounds.minX - effectivePadding,
-    maxX: labelBounds.maxX + effectivePadding,
-    minY: labelBounds.minY - effectivePadding,
-    maxY: labelBounds.maxY + effectivePadding,
+    minX: detourBounds.minX - effectivePadding,
+    maxX: detourBounds.maxX + effectivePadding,
+    minY: detourBounds.minY - effectivePadding,
+    maxY: detourBounds.maxY + effectivePadding,
   }
 
   const { firstInsideIndex, lastInsideIndex } = findTraceViolationZone({
@@ -73,7 +84,7 @@ export const generateRerouteCandidates = ({
     initialTrace,
     firstInsideIndex,
     lastInsideIndex,
-    labelBounds,
+    labelBounds: detourBounds,
     paddingBuffer,
     detourCount,
   })

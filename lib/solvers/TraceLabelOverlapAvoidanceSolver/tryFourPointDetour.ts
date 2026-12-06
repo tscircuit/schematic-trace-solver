@@ -13,22 +13,24 @@ export const generateFourPointDetourCandidates = ({
   initialTrace,
   label,
   labelBounds,
+  detourBounds = labelBounds,
   paddingBuffer,
   detourCount,
 }: {
   initialTrace: SolvedTracePath
   label: NetLabelPlacement
   labelBounds: { minX: number; maxX: number; minY: number; maxY: number }
+  detourBounds?: { minX: number; maxX: number; minY: number; maxY: number }
   paddingBuffer: number
   detourCount: number
 }): Point[][] => {
   const isMergedLabel = label.globalConnNetId.startsWith("merged-group-")
   const effectivePadding = paddingBuffer + detourCount * paddingBuffer
   const paddedLabelBounds = {
-    minX: labelBounds.minX - effectivePadding,
-    maxX: labelBounds.maxX + effectivePadding,
-    minY: labelBounds.minY - effectivePadding,
-    maxY: labelBounds.maxY + effectivePadding,
+    minX: detourBounds.minX - effectivePadding,
+    maxX: detourBounds.maxX + effectivePadding,
+    minY: detourBounds.minY - effectivePadding,
+    maxY: detourBounds.maxY + effectivePadding,
   }
 
   let entryPoint: Point, exitPoint: Point
@@ -125,6 +127,31 @@ export const generateFourPointDetourCandidates = ({
               { x: paddedLabelBounds.minX, y: exitPoint.y },
             ],
       )
+      // On chip-expanded fallback, the entry point may sit inside a narrow
+      // channel beside the host chip where stepping to padded maxX/minX clips
+      // the chip; leave straight from entryPoint.x (or a small channel offset).
+      if (detourBounds !== labelBounds) {
+        const entryXs = [entryPoint.x, entryPoint.x - 0.03, entryPoint.x + 0.03]
+        for (const exitX of entryXs) {
+          const leadIn =
+            exitX === entryPoint.x ? [] : [{ x: exitX, y: entryPoint.y }]
+          candidateDetours.push(
+            dx > 0
+              ? [
+                  ...leadIn,
+                  { x: exitX, y: newY },
+                  { x: paddedLabelBounds.maxX, y: newY },
+                  { x: paddedLabelBounds.maxX, y: exitPoint.y },
+                ]
+              : [
+                  ...leadIn,
+                  { x: exitX, y: newY },
+                  { x: paddedLabelBounds.minX, y: newY },
+                  { x: paddedLabelBounds.minX, y: exitPoint.y },
+                ],
+          )
+        }
+      }
     }
   } else {
     // More vertical
@@ -146,6 +173,21 @@ export const generateFourPointDetourCandidates = ({
               { x: exitPoint.x, y: paddedLabelBounds.minY },
             ],
       )
+      if (detourBounds !== labelBounds) {
+        candidateDetours.push(
+          dy > 0
+            ? [
+                { x: entryPoint.x, y: paddedLabelBounds.minY },
+                { x: newX, y: paddedLabelBounds.minY },
+                { x: newX, y: exitPoint.y },
+              ]
+            : [
+                { x: entryPoint.x, y: paddedLabelBounds.maxY },
+                { x: newX, y: paddedLabelBounds.maxY },
+                { x: newX, y: exitPoint.y },
+              ],
+        )
+      }
     }
   }
 
