@@ -16,7 +16,7 @@ globalConnNetId: connectivity_net14" data-x="2.0599999999999996" data-y="0.6" x=
 globalConnNetId: connectivity_net15" data-x="2.0599999999999996" data-y="-1" x="391.9136690647482" y="334.1007194244604" width="9.669064748201436" height="4.028776978417284" fill="hsl(80, 100%, 50%, 0.35)" stroke="black" stroke-width="0.04964285714285715"/></g><g><rect data-type="rect" data-label="netId: R_P
 globalConnNetId: connectivity_net16" data-x="0.96" data-y="-2.2" x="369.75539568345323" y="358.273381294964" width="9.669064748201436" height="4.028776978417284" fill="hsl(80, 100%, 50%, 0.35)" stroke="black" stroke-width="0.04964285714285715"/></g><g><rect data-type="rect" data-label="netId: D_O_P
 globalConnNetId: connectivity_net17" data-x="5.539999999999999" data-y="0.3" x="459.59712230215825" y="307.9136690647482" width="14.503597122302153" height="4.028776978417227" fill="hsl(80, 100%, 50%, 0.35)" stroke="black" stroke-width="0.04964285714285715"/></g><g><rect data-type="rect" data-label="netId: D_O_N
-globalConnNetId: connectivity_net18" data-x="5.739999999999998" data-y="0.09999999999999998" x="463.6258992805755" y="311.94244604316543" width="14.503597122302153" height="4.028776978417284" fill="hsl(80, 100%, 50%, 0.35)" stroke="black" stroke-width="0.04964285714285715"/></g><g><rect data-type="rect" data-label="netId: R_I_N
+globalConnNetId: connectivity_net18" data-x="6.460099999999999" data-y="0.5" x="478.13151079136685" y="303.88489208633086" width="14.503597122302153" height="4.028776978417284" fill="hsl(80, 100%, 50%, 0.35)" stroke="black" stroke-width="0.04964285714285715"/></g><g><rect data-type="rect" data-label="netId: R_I_N
 globalConnNetId: connectivity_net19" data-x="5.22" data-y="-0.10000000000000009" x="453.15107913669067" y="315.97122302158266" width="14.50359712230221" height="4.028776978417284" fill="hsl(80, 100%, 50%, 0.35)" stroke="black" stroke-width="0.04964285714285715"/></g><g><rect data-type="rect" data-label="netId: R_I_P
 globalConnNetId: connectivity_net20" data-x="5.6499999999999995" data-y="-2.2600000000000002" x="467.05035971223015" y="354.24460431654677" width="4.028776978417284" height="14.503597122302153" fill="hsl(80, 100%, 50%, 0.35)" stroke="black" stroke-width="0.04964285714285715"/></g><g><rect data-type="rect" data-label="netId: CHASSIS_GND
 globalConnNetId: connectivity_net21" data-x="6.9" data-y="-4.59" x="479.7410071942446" y="404.2014388489208" width="29.007194244604307" height="8.460431654676313" fill="#00000066" stroke="#000000" stroke-width="0.04964285714285715"/></g><g><circle data-type="point" data-label="schematic_port_0
@@ -110,7 +110,7 @@ orientation: x-" data-x="2.3" data-y="0.6" cx="401.58273381294964" cy="303.88489
 orientation: x-" data-x="2.3" data-y="-1" cx="401.58273381294964" cy="336.115107913669" r="3" fill="hsl(80, 100%, 50%, 0.9)"/></g><g><circle data-type="point" data-label="anchorPoint
 orientation: x-" data-x="1.2" data-y="-2.2" cx="379.42446043165467" cy="360.28776978417267" r="3" fill="hsl(80, 100%, 50%, 0.9)"/></g><g><circle data-type="point" data-label="anchorPoint
 orientation: x-" data-x="5.8999999999999995" data-y="0.3" cx="474.1007194244604" cy="309.9280575539568" r="3" fill="hsl(80, 100%, 50%, 0.9)"/></g><g><circle data-type="point" data-label="anchorPoint
-orientation: x-" data-x="6.099999999999999" data-y="0.09999999999999998" cx="478.12949640287763" cy="313.9568345323741" r="3" fill="hsl(80, 100%, 50%, 0.9)"/></g><g><circle data-type="point" data-label="anchorPoint
+orientation: x+" data-x="6.099999999999999" data-y="0.5" cx="478.12949640287763" cy="305.89928057553954" r="3" fill="hsl(80, 100%, 50%, 0.9)"/></g><g><circle data-type="point" data-label="anchorPoint
 orientation: x-" data-x="5.58" data-y="-0.10000000000000009" cx="467.6546762589928" cy="317.98561151079133" r="3" fill="hsl(80, 100%, 50%, 0.9)"/></g><g><circle data-type="point" data-label="anchorPoint
 orientation: y-" data-x="5.6499999999999995" data-y="-1.9000000000000001" cx="469.0647482014388" cy="354.24460431654677" r="3" fill="hsl(80, 100%, 50%, 0.9)"/></g><g><circle data-type="point" data-label="anchorPoint
 orientation: y-" data-x="6.9" data-y="-4.38" cx="494.24460431654677" cy="404.2014388489208" r="3" fill="hsl(80, 100%, 50%, 0.9)"/></g><g id="crosshair" style="display: none"><line id="crosshair-h" y1="0" y2="640" stroke="#666" stroke-width="0.5"/><line id="crosshair-v" x1="0" x2="640" stroke="#666" stroke-width="0.5"/><text id="coordinates" font-family="monospace" font-size="12" fill="#666"></text></g><script><![CDATA[
@@ -276,13 +276,13 @@ orientation: y-" data-x="6.9" data-y="-4.38" cx="494.24460431654677" cy="404.201
     L 904.7867950484381,375.2407152682
     Z
   " fill="rgba(255, 255, 255, 0.6)" stroke="rgb(132, 0, 0)" stroke-width="0.82530949106px"/><text class="net-label-text sch-net-label-text" data-circuit-json-type="schematic_net_label" data-schematic-net-label-id="schematic_net_label_14__stack1" x="903.3012379645301" y="379.3672627235" fill="rgb(132, 0, 0)" text-anchor="end" dominant-baseline="central" font-family="sans-serif" font-variant-numeric="tabular-nums" font-size="7.427785419539999px" transform="">XXXXX</text><path class="net-label sch-net-label" data-circuit-json-type="schematic_net_label" data-schematic-net-label-id="schematic_net_label_15__stack1" d="
-    M 915.2682255848999,387.6203576341
-    L 913.039889959038,391.7469050894
-    L 884.3466299865186,391.7469050894
-    L 884.3466299865186,383.4938101788
-    L 913.039889959038,383.4938101788
+    M 915.2682255848999,371.1141678129
+    L 917.4965612107619,366.9876203576
+    L 946.1898211832813,366.9876203576
+    L 946.1898211832813,375.2407152682
+    L 917.4965612107619,375.2407152682
     Z
-  " fill="rgba(255, 255, 255, 0.6)" stroke="rgb(132, 0, 0)" stroke-width="0.82530949106px"/><text class="net-label-text sch-net-label-text" data-circuit-json-type="schematic_net_label" data-schematic-net-label-id="schematic_net_label_15__stack1" x="911.55433287513" y="387.6203576341" fill="rgb(132, 0, 0)" text-anchor="end" dominant-baseline="central" font-family="sans-serif" font-variant-numeric="tabular-nums" font-size="7.427785419539999px" transform="">XXXXX</text><path class="net-label sch-net-label" data-circuit-json-type="schematic_net_label" data-schematic-net-label-id="schematic_net_label_16__stack1" d="
+  " fill="rgba(255, 255, 255, 0.6)" stroke="rgb(132, 0, 0)" stroke-width="0.82530949106px"/><text class="net-label-text sch-net-label-text" data-circuit-json-type="schematic_net_label" data-schematic-net-label-id="schematic_net_label_15__stack1" x="918.9821182946699" y="371.1141678129" fill="rgb(132, 0, 0)" text-anchor="start" dominant-baseline="central" font-family="sans-serif" font-variant-numeric="tabular-nums" font-size="7.427785419539999px" transform="">XXXXX</text><path class="net-label sch-net-label" data-circuit-json-type="schematic_net_label" data-schematic-net-label-id="schematic_net_label_16__stack1" d="
     M 893.8101788173401,395.8734525447
     L 891.5818431914781,400
     L 862.8885832189587,400

@@ -95,7 +95,7 @@ globalConnNetId: connectivity_net31" data-x="2.1599999999999997" data-y="6.5" x=
 globalConnNetId: connectivity_net31" data-x="-3.1889999999999996" data-y="6.1000000000000005" x="231.93973634651599" y="209.07721280602635" width="24.858757062146935" height="3.7664783427495365" fill="hsl(80, 100%, 50%, 0.35)" stroke="black" stroke-width="0.053099999999999994"/></g><g><rect data-type="rect" data-label="netId: .J_USB &gt; .pin10 to .U_ESD &gt; .pin1
 globalConnNetId: connectivity_net32" data-x="10.8875" data-y="-5.9" x="498.16384180790953" y="435.06591337099815" width="22.59887005649722" height="3.766478342749508" fill="hsl(80, 100%, 50%, 0.35)" stroke="black" stroke-width="0.053099999999999994"/></g><g><rect data-type="rect" data-label="netId: .J_USB &gt; .pin10 to .U_ESD &gt; .pin1
 globalConnNetId: connectivity_net32" data-x="8.349" data-y="-0.8" x="450.3578154425612" y="339.0207156308852" width="22.598870056497162" height="3.766478342749508" fill="hsl(80, 100%, 50%, 0.35)" stroke="black" stroke-width="0.053099999999999994"/></g><g><rect data-type="rect" data-label="netId: .J_USB &gt; .pin9 to .U_ESD &gt; .pin3
-globalConnNetId: connectivity_net33" data-x="11.892499999999998" data-y="-6.1" x="517.090395480226" y="438.8323917137477" width="22.598870056497162" height="3.766478342749508" fill="hsl(80, 100%, 50%, 0.35)" stroke="black" stroke-width="0.053099999999999994"/></g><g><rect data-type="rect" data-label="netId: .J_USB &gt; .pin9 to .U_ESD &gt; .pin3
+globalConnNetId: connectivity_net33" data-x="11.892599999999998" data-y="-6.199999999999999" x="517.0922787193973" y="440.71563088512244" width="22.598870056497162" height="3.766478342749508" fill="hsl(80, 100%, 50%, 0.35)" stroke="black" stroke-width="0.053099999999999994"/></g><g><rect data-type="rect" data-label="netId: .J_USB &gt; .pin9 to .U_ESD &gt; .pin3
 globalConnNetId: connectivity_net33" data-x="8.349" data-y="-1.2" x="450.3578154425612" y="346.5536723163842" width="22.598870056497162" height="3.766478342749508" fill="hsl(80, 100%, 50%, 0.35)" stroke="black" stroke-width="0.053099999999999994"/></g><g><rect data-type="rect" data-label="netId: VBUS
 globalConnNetId: connectivity_net42" data-x="13.700000000000003" data-y="-0.4890000000000001" x="556.7796610169493" y="331.09227871939737" width="11.299435028248581" height="7.909604519774007" fill="#ef444466" stroke="#ef4444" stroke-width="0.053099999999999994"/></g><g><rect data-type="rect" data-label="netId: VBUS
 globalConnNetId: connectivity_net42" data-x="10.4975" data-y="-5.5" x="498.16384180790953" y="423.76647834274956" width="7.909604519774064" height="11.299435028248581" fill="#ef444466" stroke="#ef4444" stroke-width="0.053099999999999994"/></g><g><rect data-type="rect" data-label="netId: VBUS
@@ -440,7 +440,7 @@ orientation: x+" data-x="1.4999999999999998" data-y="6.5" cx="332.67419962335214
 orientation: x+" data-x="-3.8499999999999996" data-y="6.1000000000000005" cx="231.92090395480227" cy="210.96045197740114" r="3" fill="hsl(80, 100%, 50%, 0.9)"/></g><g><circle data-type="point" data-label="anchorPoint
 orientation: x+" data-x="10.2875" data-y="-5.9" cx="498.1638418079096" cy="436.94915254237293" r="3" fill="hsl(80, 100%, 50%, 0.9)"/></g><g><circle data-type="point" data-label="anchorPoint
 orientation: x-" data-x="8.95" data-y="-0.8" cx="472.97551789077215" cy="340.90395480225993" r="3" fill="hsl(80, 100%, 50%, 0.9)"/></g><g><circle data-type="point" data-label="anchorPoint
-orientation: x+" data-x="11.292499999999999" data-y="-6.1" cx="517.090395480226" cy="440.71563088512244" r="3" fill="hsl(80, 100%, 50%, 0.9)"/></g><g><circle data-type="point" data-label="anchorPoint
+orientation: x+" data-x="11.292499999999999" data-y="-6.199999999999999" cx="517.090395480226" cy="442.59887005649716" r="3" fill="hsl(80, 100%, 50%, 0.9)"/></g><g><circle data-type="point" data-label="anchorPoint
 orientation: x-" data-x="8.95" data-y="-1.2" cx="472.97551789077215" cy="348.43691148775895" r="3" fill="hsl(80, 100%, 50%, 0.9)"/></g><g><circle data-type="point" data-label="anchorPoint
 orientation: y+" data-x="13.700000000000003" data-y="-0.6990000000000001" cx="562.4293785310736" cy="339.0018832391714" r="3" fill="hsl(80, 100%, 50%, 0.9)"/></g><g><circle data-type="point" data-label="anchorPoint
 orientation: x+" data-x="10.2875" data-y="-5.5" cx="498.1638418079096" cy="429.41619585687386" r="3" fill="hsl(80, 100%, 50%, 0.9)"/></g><g><circle data-type="point" data-label="anchorPoint
@@ -952,13 +952,13 @@ USB_HS_DM" data-x="2.45" data-y="-3.8999999999999986" cx="350.56497175141243" cy
     L 902.2073338519144,438.17733602417997
     Z
   " fill="rgba(255, 255, 255, 0.6)" stroke="rgb(132, 0, 0)" stroke-width="0.7556127862280001px"/><text class="net-label-text sch-net-label-text" data-circuit-json-type="schematic_net_label" data-schematic-net-label-id="schematic_net_label_93__stack1" x="900.847230836704" y="441.95539995532" fill="rgb(132, 0, 0)" text-anchor="end" dominant-baseline="central" font-family="sans-serif" font-variant-numeric="tabular-nums" font-size="6.800515076052px" transform="">XXXXXXXXX</text><path class="net-label sch-net-label" data-circuit-json-type="schematic_net_label" data-schematic-net-label-id="schematic_net_label_94__stack1" d="
-    M 992.7486359616844,642.19278830574
-    L 994.7887904844999,638.4147243746
-    L 1038.8107914101433,638.4147243746
-    L 1038.8107914101433,645.97085223688
-    L 994.7887904844999,645.97085223688
+    M 992.7486359616844,645.97085223688
+    L 994.7887904844999,642.19278830574
+    L 1038.8107914101433,642.19278830574
+    L 1038.8107914101433,649.74891616802
+    L 994.7887904844999,649.74891616802
     Z
-  " fill="rgba(255, 255, 255, 0.6)" stroke="rgb(132, 0, 0)" stroke-width="0.7556127862280001px"/><text class="net-label-text sch-net-label-text" data-circuit-json-type="schematic_net_label" data-schematic-net-label-id="schematic_net_label_94__stack1" x="996.1488934997104" y="642.19278830574" fill="rgb(132, 0, 0)" text-anchor="start" dominant-baseline="central" font-family="sans-serif" font-variant-numeric="tabular-nums" font-size="6.800515076052px" transform="">XXXXXXXXX</text><path class="net-label sch-net-label" data-circuit-json-type="schematic_net_label" data-schematic-net-label-id="schematic_net_label_95__stack1" d="
+  " fill="rgba(255, 255, 255, 0.6)" stroke="rgb(132, 0, 0)" stroke-width="0.7556127862280001px"/><text class="net-label-text sch-net-label-text" data-circuit-json-type="schematic_net_label" data-schematic-net-label-id="schematic_net_label_94__stack1" x="996.1488934997104" y="645.97085223688" fill="rgb(132, 0, 0)" text-anchor="start" dominant-baseline="central" font-family="sans-serif" font-variant-numeric="tabular-nums" font-size="6.800515076052px" transform="">XXXXXXXXX</text><path class="net-label sch-net-label" data-circuit-json-type="schematic_net_label" data-schematic-net-label-id="schematic_net_label_95__stack1" d="
     M 904.24748837473,457.06765567988003
     L 902.2073338519144,460.84571961102006
     L 858.1853329262711,460.84571961102

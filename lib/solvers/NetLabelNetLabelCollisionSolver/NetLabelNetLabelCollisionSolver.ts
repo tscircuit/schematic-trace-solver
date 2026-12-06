@@ -1,22 +1,22 @@
-import { getAnchoredNetLabelRenderedBounds } from "../InlineNetLabelSolver/getAnchoredNetLabelRenderedBounds"
 import type { GraphicsObject } from "graphics-debug"
+import { ChipObstacleSpatialIndex } from "lib/data-structures/ChipObstacleSpatialIndex"
 import { BaseSolver } from "lib/solvers/BaseSolver/BaseSolver"
-import type { NetLabelPlacement } from "lib/solvers/NetLabelPlacementSolver/NetLabelPlacementSolver"
-import { tracePathContainsPoint } from "lib/solvers/RailNetLabelCornerPlacementSolver/geometry"
-import type { SolvedTracePath } from "lib/solvers/SchematicTraceLinesSolver/SchematicTraceLinesSolver"
 import type { MspConnectionPairId } from "lib/solvers/MspConnectionPairSolver/MspConnectionPairSolver"
-import type { InputProblem } from "lib/types/InputProblem"
-import type { FacingDirection } from "lib/utils/dir"
+import type { NetLabelPlacement } from "lib/solvers/NetLabelPlacementSolver/NetLabelPlacementSolver"
+import { rectIntersectsAnyTrace } from "lib/solvers/NetLabelPlacementSolver/SingleNetLabelPlacementSolver/collisions"
 import {
-  getDimsForOrientation,
   getCenterFromAnchor,
+  getDimsForOrientation,
   getRectBounds,
 } from "lib/solvers/NetLabelPlacementSolver/SingleNetLabelPlacementSolver/geometry"
-import { rectIntersectsAnyTrace } from "lib/solvers/NetLabelPlacementSolver/SingleNetLabelPlacementSolver/collisions"
-import { ChipObstacleSpatialIndex } from "lib/data-structures/ChipObstacleSpatialIndex"
+import { tracePathContainsPoint } from "lib/solvers/RailNetLabelCornerPlacementSolver/geometry"
+import type { SolvedTracePath } from "lib/solvers/SchematicTraceLinesSolver/SchematicTraceLinesSolver"
 import { visualizeInputProblem } from "lib/solvers/SchematicTracePipelineSolver/visualizeInputProblem"
+import type { InputProblem } from "lib/types/InputProblem"
+import type { FacingDirection } from "lib/utils/dir"
 import { getColorFromString } from "lib/utils/getColorFromString"
 import { rectIntersectsAnyTextBox } from "lib/utils/textBoxBounds"
+import { getAnchoredNetLabelRenderedBounds } from "../InlineNetLabelSolver/getAnchoredNetLabelRenderedBounds"
 
 type CandidateStatus =
   | "ok"
@@ -26,6 +26,8 @@ type CandidateStatus =
   | "label-collision"
 
 const ANCHOR_TRACE_CLEARANCE = 1e-4
+const EDGE_TOUCH_EPS = 1e-4
+const EDGE_TOUCH_MIN_SHARED_SPAN = 0.05
 const SEGMENT_PARALLEL_EPS = 1e-6
 const CANDIDATE_STEP = 0.1
 
@@ -73,6 +75,20 @@ function boundsOverlap(
     a.maxX > b.minX + 1e-9 &&
     a.minY < b.maxY - 1e-9 &&
     a.maxY > b.minY + 1e-9
+  )
+}
+
+function boundsTouchAlongSharedEdge(
+  a: { minX: number; minY: number; maxX: number; maxY: number },
+  b: { minX: number; minY: number; maxX: number; maxY: number },
+): boolean {
+  const overlapX = Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX)
+  const overlapY = Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY)
+  return (
+    (overlapX > EDGE_TOUCH_MIN_SHARED_SPAN &&
+      Math.abs(overlapY) <= EDGE_TOUCH_EPS) ||
+    (overlapY > EDGE_TOUCH_MIN_SHARED_SPAN &&
+      Math.abs(overlapX) <= EDGE_TOUCH_EPS)
   )
 }
 
@@ -216,6 +232,31 @@ export class NetLabelNetLabelCollisionSolver extends BaseSolver {
     )
   }
 
+  private isLabelAnchoredOnConnector(label: NetLabelPlacement): boolean {
+    const isOnOriginalHost = label.mspConnectionPairIds.some((id) => {
+      const trace = this.traceMap[id]
+      return trace && tracePathContainsPoint(trace.tracePath, label.anchorPoint)
+    })
+    return this.traces.some(
+      (trace) =>
+        (this.params.netLabelConnectorTraceIds?.has(trace.mspPairId) ||
+          (!isOnOriginalHost &&
+            !label.mspConnectionPairIds.includes(trace.mspPairId))) &&
+        trace.globalConnNetId === label.globalConnNetId &&
+        tracePathContainsPoint(trace.tracePath, label.anchorPoint),
+    )
+  }
+
+  private isMovableTraceAnchoredLabel(label: NetLabelPlacement): boolean {
+    if (
+      label.mspConnectionPairIds.length === 0 ||
+      this.params.fixedNetLabelPlacements?.includes(label)
+    ) {
+      return false
+    }
+    return !this.isLabelAnchoredOnConnector(label)
+  }
+
   private findNextCollidingPair():
     | [NetLabelPlacement, NetLabelPlacement]
     | null {
@@ -233,7 +274,14 @@ export class NetLabelNetLabelCollisionSolver extends BaseSolver {
         )
           continue
         if (this.skippedCollisionKeys.has(this.collisionKey(a, b))) continue
-        if (boundsOverlap(this.labelBounds(a), this.labelBounds(b)))
+        const aBounds = this.labelBounds(a)
+        const bBounds = this.labelBounds(b)
+        if (
+          boundsOverlap(aBounds, bBounds) ||
+          (this.isMovableTraceAnchoredLabel(a) &&
+            this.isMovableTraceAnchoredLabel(b) &&
+            boundsTouchAlongSharedEdge(aBounds, bBounds))
+        )
           return [a, b]
       }
     }
@@ -300,18 +348,7 @@ export class NetLabelNetLabelCollisionSolver extends BaseSolver {
     // Stage replays may omit the optional connector IDs. Infer an extension
     // only when the anchor has left its original host traces. A junction on
     // a host trace is still free to move along that host to avoid overlaps.
-    const isOnOriginalHost = label.mspConnectionPairIds.some((id) => {
-      const trace = this.traceMap[id]
-      return trace && tracePathContainsPoint(trace.tracePath, label.anchorPoint)
-    })
-    const isAnchoredOnConnector = this.traces.some(
-      (trace) =>
-        (this.params.netLabelConnectorTraceIds?.has(trace.mspPairId) ||
-          (!isOnOriginalHost &&
-            !label.mspConnectionPairIds.includes(trace.mspPairId))) &&
-        trace.globalConnNetId === label.globalConnNetId &&
-        tracePathContainsPoint(trace.tracePath, label.anchorPoint),
-    )
+    const isAnchoredOnConnector = this.isLabelAnchoredOnConnector(label)
 
     if (label.mspConnectionPairIds.length === 0 || isAnchoredOnConnector) {
       const allOrientations: FacingDirection[] = ["x+", "x-", "y+", "y-"]
@@ -374,6 +411,7 @@ export class NetLabelNetLabelCollisionSolver extends BaseSolver {
     candidate: Candidate,
     movingLabelNetId: string,
     obstacleLabels: NetLabelPlacement[],
+    avoidSharedEdgeTouch = false,
   ): CandidateStatus {
     const { bounds, hostPairId, hostSegIndex } = candidate
 
@@ -395,7 +433,13 @@ export class NetLabelNetLabelCollisionSolver extends BaseSolver {
         !this.params.fixedNetLabelPlacements?.includes(obstacle)
       )
         continue
-      if (boundsOverlap(bounds, this.labelBounds(obstacle)))
+      const obstacleBounds = this.labelBounds(obstacle)
+      if (
+        boundsOverlap(bounds, obstacleBounds) ||
+        (avoidSharedEdgeTouch &&
+          this.isMovableTraceAnchoredLabel(obstacle) &&
+          boundsTouchAlongSharedEdge(bounds, obstacleBounds))
+      )
         return "label-collision"
     }
 
@@ -515,6 +559,7 @@ export class NetLabelNetLabelCollisionSolver extends BaseSolver {
       candidate,
       this.currentLabelToMove!.globalConnNetId,
       obstacleLabels,
+      this.isMovableTraceAnchoredLabel(this.currentLabelToMove!),
     )
     candidate.status = status
     this.candidateResults.push({ ...candidate })
