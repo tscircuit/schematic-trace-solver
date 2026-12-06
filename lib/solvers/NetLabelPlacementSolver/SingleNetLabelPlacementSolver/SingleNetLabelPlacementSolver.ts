@@ -170,13 +170,10 @@ export class SingleNetLabelPlacementSolver extends BaseSolver {
         (traceIdSet.size === 0 ||
           t.mspConnectionPairIds.some((id) => traceIdSet.has(id))),
     )
-    const tracesToScan =
-      this.availableOrientations.length === 1
-        ? [
-            host,
-            ...tracesToScanBase.filter((t) => t.mspPairId !== host!.mspPairId),
-          ]
-        : [host]
+    const tracesToScan = [
+      host,
+      ...tracesToScanBase.filter((t) => t.mspPairId !== host!.mspPairId),
+    ]
 
     const orientations =
       this.availableOrientations.length > 0
