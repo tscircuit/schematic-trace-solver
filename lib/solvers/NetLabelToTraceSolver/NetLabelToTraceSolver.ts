@@ -27,9 +27,10 @@ import {
   type InlineNetLabelPlacement,
   visualizeInlineNetLabelOutput,
 } from "../InlineNetLabelSolver/InlineNetLabelSolver"
-import { getSimpleConnectionPath } from "./getSimpleConnectionPath"
 import { findPerpendicularPathCrossings } from "../TraceCleanupSolver/sub-solver/findIntersectionsWithObstacles"
+import { getSimpleConnectionPath } from "./getSimpleConnectionPath"
 import { reduceTraceCrossings } from "./reduceTraceCrossings"
+import { relaxRemovedLabelDetours } from "./relaxRemovedLabelDetours"
 
 type GlobalConnNetId = NetLabelPlacement["globalConnNetId"]
 
@@ -93,6 +94,7 @@ export class NetLabelToTraceSolver extends BaseSolver {
   outputNetLabelPlacements: NetLabelPlacement[]
 
   private readonly recoveredTraceIds = new Set<string>()
+  private readonly removedPortOnlyLabels: NetLabelPlacement[] = []
   private chipMap: Record<ChipId, InputChip>
   private pinMap: Map<PinId, TraceRecoveryPin>
   private canRecoverParallelPair: ReturnType<typeof getParallelNetLabelPolicy>
@@ -609,6 +611,12 @@ export class NetLabelToTraceSolver extends BaseSolver {
     this.recoveredTraceIds.add(mspPairId)
     this.outputTraces = [...retainedTraces, recoveredTrace]
     if (candidate.recoveryMode !== "routed_components") {
+      if (candidate.firstLabel.mspConnectionPairIds.length === 0) {
+        this.removedPortOnlyLabels.push(candidate.firstLabel)
+      }
+      if (candidate.secondLabel.mspConnectionPairIds.length === 0) {
+        this.removedPortOnlyLabels.push(candidate.secondLabel)
+      }
       this.outputNetLabelPlacements = this.outputNetLabelPlacements.filter(
         (label) =>
           label !== candidate.firstLabel && label !== candidate.secondLabel,
@@ -654,6 +662,17 @@ export class NetLabelToTraceSolver extends BaseSolver {
     }
 
     if (!candidate) {
+      if (this.removedPortOnlyLabels.length > 0) {
+        const relaxed = relaxRemovedLabelDetours({
+          inputProblem: this.inputProblem,
+          traces: this.outputTraces,
+          netLabelPlacements: this.outputNetLabelPlacements,
+          inlineNetLabelPlacements: this.input.inlineNetLabelPlacements,
+          removedPortOnlyLabels: this.removedPortOnlyLabels,
+        })
+        this.outputTraces = relaxed.traces
+        this.outputNetLabelPlacements = relaxed.netLabelPlacements
+      }
       this.solved = true
       return
     }
