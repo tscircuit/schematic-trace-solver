@@ -13,11 +13,28 @@ export const rectsOverlap = (a: Bounds, b: Bounds) =>
 
 export const getTraceCorners = (path: Point[]) => {
   const corners: Point[] = []
-  for (let i = 1; i < path.length - 1; i++) {
-    const previousPoint = path[i - 1]!
-    const cornerPoint = path[i]!
-    const nextPoint = path[i + 1]!
-    if (isTraceCorner(previousPoint, cornerPoint, nextPoint)) {
+  const distinctPoints: Point[] = []
+  for (const point of path) {
+    const previous = distinctPoints[distinctPoints.length - 1]
+    if (
+      previous &&
+      Math.abs(point.x - previous.x) <= EPS &&
+      Math.abs(point.y - previous.y) <= EPS
+    ) {
+      continue
+    }
+    distinctPoints.push(point)
+  }
+  for (let i = 1; i < distinctPoints.length - 1; i++) {
+    const previousPoint = distinctPoints[i - 1]
+    const cornerPoint = distinctPoints[i]
+    const nextPoint = distinctPoints[i + 1]
+    if (
+      previousPoint &&
+      cornerPoint &&
+      nextPoint &&
+      isTraceCorner(previousPoint, cornerPoint, nextPoint)
+    ) {
       corners.push(cornerPoint)
     }
   }
@@ -40,18 +57,24 @@ const isTraceCorner = (a: Point, b: Point, c: Point) =>
   getSegmentOrientation(a, b) !== getSegmentOrientation(b, c)
 
 const isPointOnSegment = (point: Point, start: Point, end: Point) => {
-  if (getSegmentOrientation(start, end) === "horizontal") {
-    return (
-      Math.abs(point.y - start.y) <= EPS &&
-      point.x >= Math.min(start.x, end.x) - EPS &&
-      point.x <= Math.max(start.x, end.x) + EPS
-    )
+  const dx = end.x - start.x
+  const dy = end.y - start.y
+  const lengthSquared = dx * dx + dy * dy
+  if (lengthSquared === 0) {
+    return Math.hypot(point.x - start.x, point.y - start.y) <= EPS
   }
-
+  const projection = Math.max(
+    0,
+    Math.min(
+      1,
+      ((point.x - start.x) * dx + (point.y - start.y) * dy) / lengthSquared,
+    ),
+  )
   return (
-    Math.abs(point.x - start.x) <= EPS &&
-    point.y >= Math.min(start.y, end.y) - EPS &&
-    point.y <= Math.max(start.y, end.y) + EPS
+    Math.hypot(
+      point.x - (start.x + projection * dx),
+      point.y - (start.y + projection * dy),
+    ) <= EPS
   )
 }
 
