@@ -44,6 +44,7 @@ import { collapseRedundantSharedEndpointStubs } from "./collapseRedundantSharedE
 import { collapseSameNetCycles } from "./collapseSameNetCycles"
 import { shortenBranchesOntoFacingRails } from "./shortenBranchesOntoFacingRails"
 import { getSharedPin } from "./getSharedPin"
+import { mergeNearbyParallelSameNetSegments } from "./mergeNearbyParallelSameNetSegments"
 
 interface AlignSameNetJunctionsInput {
   inputProblem: InputProblem
@@ -1674,6 +1675,75 @@ export const alignSameNetJunctions = ({
       }
     }
   }
+
+  const nearbyMerge = mergeNearbyParallelSameNetSegments({
+    traces: outputTraces,
+    netLabelPlacements: outputNetLabelPlacements,
+    netLabelConnectorTraceIds,
+    tryApplyCandidate: ({
+      branchTrace,
+      candidateTrace,
+      traces: currentTraces,
+      netLabelPlacements: currentLabels,
+    }) => {
+      const attachedLabelIndexes = getAttachedLabelIndexes(
+        branchTrace,
+        currentLabels,
+      )
+      const candidateNetLabelPlacements = moveAttachedLabels({
+        trace: branchTrace,
+        reroutedTracePath: candidateTrace.tracePath,
+        netLabelPlacements: currentLabels,
+        attachedLabelIndexes,
+      })
+      const candidateTraces = preserveAttachedTraceJunctions({
+        originalTrace: branchTrace,
+        candidateTrace,
+        traces: currentTraces,
+      })
+      if (!candidateTraces) return null
+      if (
+        !candidateIsClear({
+          candidateTrace,
+          originalTrace: branchTrace,
+          traces: candidateTraces,
+          inputProblem,
+          originalNetLabelPlacements: currentLabels,
+          candidateNetLabelPlacements,
+          attachedLabelIndexes,
+        })
+      ) {
+        return null
+      }
+      const movedConnectorsAreClear = candidateTraces.every((trace) => {
+        if (trace.mspPairId === branchTrace.mspPairId) return true
+        const originalConnector = currentTraces.find(
+          (originalTrace) => originalTrace.mspPairId === trace.mspPairId,
+        )!
+        if (originalConnector.tracePath === trace.tracePath) return true
+        return candidateIsClear({
+          candidateTrace: trace,
+          originalTrace: originalConnector,
+          traces: candidateTraces,
+          inputProblem,
+          originalNetLabelPlacements: currentLabels,
+          candidateNetLabelPlacements,
+          attachedLabelIndexes: getAttachedLabelIndexes(
+            originalConnector,
+            currentLabels,
+          ),
+        })
+      })
+      if (!movedConnectorsAreClear) return null
+      return {
+        traces: candidateTraces,
+        netLabelPlacements: candidateNetLabelPlacements,
+      }
+    },
+  })
+  outputTraces = nearbyMerge.traces
+  outputNetLabelPlacements = nearbyMerge.netLabelPlacements
+  alignedJunctionCount += nearbyMerge.mergedCount
 
   // Shared-stub collapse can remove the common pin from one trace path, so
   // collapse cycles while both paths still expose their shared endpoint.
