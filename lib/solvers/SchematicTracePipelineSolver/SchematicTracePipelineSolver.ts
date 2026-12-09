@@ -750,6 +750,9 @@ export class SchematicTracePipelineSolver extends BaseSolver {
 
   solveUntilPhase(phase: string) {
     while (this.getCurrentPhase().toLowerCase() !== phase.toLowerCase()) {
+      // step() is a no-op once the pipeline is solved or failed, so the
+      // requested phase can no longer be reached.
+      if (this.solved || this.failed) return
       this.step()
     }
   }
