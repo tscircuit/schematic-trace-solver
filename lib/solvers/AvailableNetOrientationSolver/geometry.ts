@@ -216,6 +216,52 @@ const sameX = (a: Point, b: Point) => Math.abs(a.x - b.x) <= EPS
 
 const sameY = (a: Point, b: Point) => Math.abs(a.y - b.y) <= EPS
 
+/**
+ * True when `point` lies on the segment `start` -> `end` (within `eps`).
+ *
+ * Handles horizontal, vertical, and general (diagonal) segments, including
+ * points within `eps` of either endpoint.
+ */
+export const isPointOnSegment = (
+  point: Point,
+  start: Point,
+  end: Point,
+  eps = EPS,
+): boolean => {
+  const dx = end.x - start.x
+  const dy = end.y - start.y
+  const lengthSquared = dx * dx + dy * dy
+  if (lengthSquared === 0) {
+    return Math.hypot(point.x - start.x, point.y - start.y) <= eps
+  }
+
+  const t = Math.max(
+    0,
+    Math.min(
+      1,
+      ((point.x - start.x) * dx + (point.y - start.y) * dy) / lengthSquared,
+    ),
+  )
+  const projX = start.x + t * dx
+  const projY = start.y + t * dy
+  return Math.hypot(point.x - projX, point.y - projY) <= eps
+}
+
+/**
+ * True when any segment of the polyline touches `point` (inclusive of both
+ * endpoints, so a point sitting exactly on a vertex counts as a hit).
+ */
+export const doesTracePathHitPoint = (
+  tracePath: Point[],
+  point: Point,
+  eps = EPS,
+): boolean =>
+  tracePath.some((start, index) => {
+    const end = tracePath[index + 1]
+    if (!end) return false
+    return isPointOnSegment(point, start, end, eps)
+  })
+
 export const getMaxSearchDistance = (inputProblem: InputProblem) => {
   const maxChipWidth = Math.max(
     ...inputProblem.chips.map((chip) => chip.width),

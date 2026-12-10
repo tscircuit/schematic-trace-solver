@@ -41,6 +41,7 @@ import {
   simplifyOrthogonalPath,
   tracePathIntersectsBounds,
   tracePathCrossesAnyTrace,
+  doesTracePathHitPoint,
 } from "./geometry"
 import { orderRoutedLabelsBeforeOverlappingPortLabels } from "./orderRoutedLabelsBeforeOverlappingPortLabels"
 import {
@@ -60,6 +61,7 @@ import type {
 } from "./types"
 import { visualizeAvailableNetOrientationSolver } from "./visualize"
 import { AvailableNetOrientationObstacleIndex } from "./AvailableNetOrientationObstacleIndex"
+import { getConnectivityMapsFromInputProblem } from "lib/solvers/MspConnectionPairSolver/getConnectivityMapFromInputProblem"
 
 const LABEL_TRACE_CLEARANCE = 0.1
 const MIN_DOWNWARD_GROUND_RAIL_EXTENSION = 0.2
@@ -86,6 +88,9 @@ export class AvailableNetOrientationSolver extends BaseSolver {
   private maxSearchDistance: number
   private pinMap: Record<string, InputPin & { chipId: string }>
   private obstacleIndex: AvailableNetOrientationObstacleIndex
+  private connectivityMaps: ReturnType<
+    typeof getConnectivityMapsFromInputProblem
+  >
 
   constructor(params: AvailableNetOrientationSolverParams) {
     super()
@@ -97,6 +102,9 @@ export class AvailableNetOrientationSolver extends BaseSolver {
       this.traces.map((trace) => [trace.mspPairId, trace]),
     )
     this.pinMap = getPinMap(params.inputProblem)
+    this.connectivityMaps = getConnectivityMapsFromInputProblem(
+      params.inputProblem,
+    )
     this.chipObstacleSpatialIndex =
       params.inputProblem._chipObstacleSpatialIndex ??
       new ChipObstacleSpatialIndex(params.inputProblem.chips)
@@ -1466,11 +1474,128 @@ export class AvailableNetOrientationSolver extends BaseSolver {
       ])
     }
 
-    return getConnectorTracePath(
+    const defaultPath = getConnectorTracePath(
       label.anchorPoint,
       candidate.anchorPoint,
       candidate.orientation,
     )
+    if (!this.doesTracePathHitForeignPin(defaultPath, label)) {
+      return defaultPath
+    }
+
+    return (
+      this.findForeignPinDetourTrace({
+        source: label.anchorPoint,
+        target: candidate.anchorPoint,
+        orientation: candidate.orientation,
+        label,
+        labelIndex,
+      }) ?? defaultPath
+    )
+  }
+
+  /**
+   * When the default L-shaped connector runs straight through a foreign-net
+   * pin endpoint, try stepping off that pin row/column by one search step
+   * (leaving outward from the source chip edge first when applicable) so the
+   * connector routes cleanly around the foreign pin.
+   */
+  private findForeignPinDetourTrace(params: {
+    source: Point
+    target: Point
+    orientation: FacingDirection
+    label: NetLabelPlacement
+    labelIndex: number
+  }): Point[] | null {
+    const { source, target, orientation, label, labelIndex } = params
+    const orientDir = dir(orientation)
+    const chipOutward = this.getChipOutwardDirection(source)
+    const candidatePaths: Point[][] = []
+
+    if (isYOrientation(orientation)) {
+      const bendYs = [
+        source.y + orientDir.y * LABEL_SEARCH_STEP,
+        source.y - orientDir.y * LABEL_SEARCH_STEP,
+      ]
+      for (const bendY of bendYs) {
+        if (chipOutward.x !== 0) {
+          const stepX = source.x + chipOutward.x * LABEL_SEARCH_STEP
+          candidatePaths.push(
+            simplifyOrthogonalPath([
+              source,
+              { x: stepX, y: source.y },
+              { x: stepX, y: bendY },
+              { x: target.x, y: bendY },
+              target,
+            ]),
+          )
+        }
+        candidatePaths.push(
+          simplifyOrthogonalPath([
+            source,
+            { x: source.x, y: bendY },
+            { x: target.x, y: bendY },
+            target,
+          ]),
+        )
+      }
+    } else {
+      const bendXs = [
+        source.x + orientDir.x * LABEL_SEARCH_STEP,
+        source.x - orientDir.x * LABEL_SEARCH_STEP,
+      ]
+      for (const bendX of bendXs) {
+        if (chipOutward.y !== 0) {
+          const stepY = source.y + chipOutward.y * LABEL_SEARCH_STEP
+          candidatePaths.push(
+            simplifyOrthogonalPath([
+              source,
+              { x: source.x, y: stepY },
+              { x: bendX, y: stepY },
+              { x: bendX, y: target.y },
+              target,
+            ]),
+          )
+        }
+        candidatePaths.push(
+          simplifyOrthogonalPath([
+            source,
+            { x: bendX, y: source.y },
+            { x: bendX, y: target.y },
+            target,
+          ]),
+        )
+      }
+    }
+
+    for (const path of candidatePaths) {
+      if (this.doesTracePathHitForeignPin(path, label)) continue
+      if (this.obstacleIndex.doesTracePathCrossChip(path)) continue
+      if (
+        (this.inputProblem.textBoxes ?? []).some((textBox) =>
+          tracePathIntersectsBounds(path, getTextBoxBounds(textBox)),
+        )
+      ) {
+        continue
+      }
+      const nearbyLabelIndices = this.includeHorizontalConstraintMismatches(
+        this.obstacleIndex.getLabelIndicesNearTracePath(path),
+        this.isGroundLabel(label),
+      )
+      const hitsOtherLabel = nearbyLabelIndices.some((i) => {
+        if (i === labelIndex) return false
+        if (this.shouldIgnorePendingCrowdedLabel(labelIndex, i)) return false
+        const otherLabel = this.outputNetLabelPlacements[i]!
+        return tracePathIntersectsBounds(
+          path,
+          this.getLabelBoundsForCollisionWithGround(otherLabel, label),
+        )
+      })
+      if (hitsOtherLabel) continue
+      return path
+    }
+
+    return null
   }
 
   /**
@@ -1772,6 +1897,47 @@ export class AvailableNetOrientationSolver extends BaseSolver {
     )?.netLabelHeight
   }
 
+  /**
+   * True when `pinId` shares a net (directly, or through a net connection)
+   * with any pin of the label.
+   */
+  private isPinSameNetAsLabelPin(
+    pinId: string,
+    label: NetLabelPlacement,
+  ): boolean {
+    if (label.pinIds.includes(pinId)) return true
+
+    for (const labelPinId of label.pinIds) {
+      if (this.connectivityMaps.netConnMap.areIdsConnected(pinId, labelPinId)) {
+        return true
+      }
+    }
+
+    if (
+      label.netId &&
+      this.connectivityMaps.netConnMap.areIdsConnected(pinId, label.netId)
+    ) {
+      return true
+    }
+
+    return false
+  }
+
+  /**
+   * True when the connector for `label` touches a pin that belongs to a
+   * *different* net.  Touching a foreign pin means the connector electrically
+   * bridges two nets, so it must be routed around that pin.
+   */
+  private doesTracePathHitForeignPin(
+    tracePath: Point[],
+    label: NetLabelPlacement,
+  ): boolean {
+    return Object.values(this.pinMap).some((pin) => {
+      if (this.isPinSameNetAsLabelPin(pin.pinId, label)) return false
+      return doesTracePathHitPoint(tracePath, { x: pin.x, y: pin.y })
+    })
+  }
+
   private getCandidateStatus(params: {
     candidate: CandidateLabel
     label: NetLabelPlacement
@@ -1830,6 +1996,10 @@ export class AvailableNetOrientationSolver extends BaseSolver {
     )
 
     if (this.obstacleIndex.doesTracePathCrossChip(connectorTrace)) {
+      return "chip-collision"
+    }
+
+    if (this.doesTracePathHitForeignPin(connectorTrace, label)) {
       return "chip-collision"
     }
 
