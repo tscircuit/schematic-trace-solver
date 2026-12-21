@@ -113,6 +113,7 @@ export interface PerpendicularTraceDetourInput {
   segmentIndex: number
   obstacleStart: Point
   obstacleEnd: Point
+  obstacleBounds?: Bounds
   chipBounds: Bounds[]
   clearance: number
 }
@@ -122,11 +123,64 @@ export interface TraceDetourCandidate {
   path: Point[]
 }
 
+export const generatePerimeterCornerTraceDetours = ({
+  trace,
+  chipBounds,
+  clearance,
+}: Omit<
+  PerpendicularTraceDetourInput,
+  "segmentIndex" | "obstacleStart" | "obstacleEnd"
+>): TraceDetourCandidate[] => {
+  if (trace.tracePath.length < 4 || chipBounds.length === 0) return []
+
+  const start = trace.tracePath[0]!
+  const firstEscape = trace.tracePath[1]!
+  const lastEscape = trace.tracePath.at(-2)!
+  const end = trace.tracePath.at(-1)!
+  const minX = Math.min(...chipBounds.map((bounds) => bounds.minX)) - clearance
+  const maxX = Math.max(...chipBounds.map((bounds) => bounds.maxX)) + clearance
+  const minY = Math.min(...chipBounds.map((bounds) => bounds.minY)) - clearance
+  const maxY = Math.max(...chipBounds.map((bounds) => bounds.maxY)) + clearance
+  const candidates: TraceDetourCandidate[] = []
+
+  for (const channelX of [minX, maxX]) {
+    for (const channelY of [minY, maxY]) {
+      candidates.push({
+        traceId: trace.mspPairId,
+        path: simplifyPath([
+          start,
+          firstEscape,
+          { x: firstEscape.x, y: channelY },
+          { x: channelX, y: channelY },
+          { x: channelX, y: lastEscape.y },
+          lastEscape,
+          end,
+        ]),
+      })
+      candidates.push({
+        traceId: trace.mspPairId,
+        path: simplifyPath([
+          start,
+          firstEscape,
+          { x: channelX, y: firstEscape.y },
+          { x: channelX, y: channelY },
+          { x: lastEscape.x, y: channelY },
+          lastEscape,
+          end,
+        ]),
+      })
+    }
+  }
+
+  return candidates
+}
+
 export const generatePerpendicularTraceDetours = ({
   trace,
   segmentIndex,
   obstacleStart,
   obstacleEnd,
+  obstacleBounds,
   chipBounds,
   clearance,
 }: PerpendicularTraceDetourInput): TraceDetourCandidate[] => {
@@ -135,20 +189,52 @@ export const generatePerpendicularTraceDetours = ({
     const end = path[index + 1]!
     const movingAxis: "x" | "y" = Math.abs(start.x - end.x) < EPS ? "y" : "x"
     const detourAxis = movingAxis === "x" ? "y" : "x"
-    const gate =
+    const bounds = obstacleBounds ?? {
+      minX: Math.min(obstacleStart.x, obstacleEnd.x),
+      minY: Math.min(obstacleStart.y, obstacleEnd.y),
+      maxX: Math.max(obstacleStart.x, obstacleEnd.x),
+      maxY: Math.max(obstacleStart.y, obstacleEnd.y),
+    }
+    const movingLowBound = movingAxis === "x" ? "minX" : "minY"
+    const movingHighBound = movingAxis === "x" ? "maxX" : "maxY"
+    let gate =
       obstacleStart[movingAxis] +
       Math.sign(start[movingAxis] - obstacleStart[movingAxis]) * clearance
-    const obstacleRange = [obstacleStart[detourAxis], obstacleEnd[detourAxis]]
+    if (obstacleBounds) {
+      const startSide =
+        start[movingAxis] <
+        (bounds[movingLowBound] + bounds[movingHighBound]) / 2
+          ? -1
+          : 1
+      gate =
+        bounds[startSide < 0 ? movingLowBound : movingHighBound] +
+        startSide * clearance
+    }
     const lowBound = detourAxis === "x" ? "minX" : "minY"
     const highBound = detourAxis === "x" ? "maxX" : "maxY"
+    const minDetour = bounds[lowBound] - clearance
+    const maxDetour = bounds[highBound] + clearance
+    const nextAnchor = obstacleBounds ? path[index + 2] : undefined
+    const balancedDetour = nextAnchor
+      ? nextAnchor[detourAxis] < minDetour
+        ? (nextAnchor[detourAxis] + minDetour) / 2
+        : nextAnchor[detourAxis] > maxDetour
+          ? (nextAnchor[detourAxis] + maxDetour) / 2
+          : undefined
+      : undefined
     const detourCoordinates = [
-      Math.min(...obstacleRange) - clearance,
-      Math.max(...obstacleRange) + clearance,
+      balancedDetour,
+      minDetour,
+      maxDetour,
       ...chipBounds.flatMap((bounds) => [
         bounds[lowBound] - clearance,
         bounds[highBound] + clearance,
       ]),
-    ]
+    ].filter((coordinate): coordinate is number => coordinate !== undefined)
+
+    const remainingPath = path.slice(index + 2)
+    // A terminal segment has no following leg to reconnect the detour.
+    if (remainingPath.length === 0) remainingPath.push(end)
 
     return [...new Set(detourCoordinates)].map((detour) =>
       simplifyPath([
@@ -156,7 +242,7 @@ export const generatePerpendicularTraceDetours = ({
         { ...start, [movingAxis]: gate },
         { ...start, [movingAxis]: gate, [detourAxis]: detour },
         { ...end, [detourAxis]: detour },
-        ...path.slice(index + 2),
+        ...remainingPath,
       ]),
     )
   }

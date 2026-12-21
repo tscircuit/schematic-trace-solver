@@ -1,8 +1,15 @@
 import { getSvgFromGraphicsObject, type GraphicsObject } from "graphics-debug"
 import { expect, type MatcherResult } from "bun:test"
+import type { AnyCircuitElement } from "circuit-json"
 import type { BaseSolver } from "lib/solvers/BaseSolver/BaseSolver"
 import { colorAvailableNetOrientationLabels } from "lib/solvers/SchematicTracePipelineSolver/colorAvailableNetOrientationLabels"
 import type { InputProblem } from "lib/types/InputProblem"
+import { convertCircuitJsonToSchematicSvg } from "circuit-to-svg"
+import { stackSvgsVertically } from "stack-svgs"
+import {
+  convertSolverOutputToCircuitJson,
+  getInputProblemFromSolver,
+} from "./convertSolverOutputToCircuitJson"
 
 const getAllElms = (graphicsObject: GraphicsObject) => {
   return [
@@ -14,12 +21,10 @@ const getAllElms = (graphicsObject: GraphicsObject) => {
   ]
 }
 
-async function toMatchSolverSnapshot(
-  this: any,
+const getLegacySolverSvg = (
   received: BaseSolver,
-  testPathOriginal: string,
-  svgName?: string,
-): Promise<MatcherResult> {
+  inputProblem?: InputProblem,
+) => {
   const graphicsObject = received.visualize()
 
   const allElms = getAllElms(graphicsObject)
@@ -45,29 +50,58 @@ async function toMatchSolverSnapshot(
     )
   }
 
-  const inputProblem = getInputProblem(received)
   if (received.solved && inputProblem) {
     colorAvailableNetOrientationLabels(graphicsObject, inputProblem)
   }
 
-  const svg = getSvgFromGraphicsObject(graphicsObject, {
+  return getSvgFromGraphicsObject(graphicsObject, {
     backgroundColor: "white",
-  })
-
-  return expect(svg).toMatchSvgSnapshot(testPathOriginal, svgName)
+  }).replace(/[ \t]+$/gm, "")
 }
 
-const getInputProblem = (solver: BaseSolver): InputProblem | undefined => {
-  const maybeSolver = solver as BaseSolver & {
-    inputProblem?: InputProblem
-    input?: { inputProblem?: InputProblem }
-    params?: { inputProblem?: InputProblem }
+export const getSolverSnapshotSvg = ({
+  solver,
+  circuitJson,
+}: {
+  solver: BaseSolver
+  circuitJson?: AnyCircuitElement[]
+}) => {
+  const inputProblem = getInputProblemFromSolver(solver)
+  if (inputProblem) {
+    const circuitJsonSvg = convertCircuitJsonToSchematicSvg(
+      circuitJson ?? convertSolverOutputToCircuitJson(solver),
+      {
+        width: 1200,
+        height: 800,
+      },
+    ).replace(/[ \t]+$/gm, "")
+    const legacySvg = getLegacySolverSvg(solver, inputProblem)
+    return stackSvgsVertically([legacySvg, circuitJsonSvg], {
+      gap: 16,
+      normalizeSize: true,
+      targetSize: 1200,
+      rootAttributes: {
+        role: "img",
+        "aria-label":
+          "Solver debug visualization on top and Circuit JSON schematic on the bottom",
+      },
+    })
   }
 
-  return (
-    maybeSolver.inputProblem ??
-    maybeSolver.input?.inputProblem ??
-    maybeSolver.params?.inputProblem
+  // Keep a graphics-debug fallback for solver snapshots that do not expose an
+  // InputProblem. Semantic Circuit JSON rendering is the default.
+  return getLegacySolverSvg(solver)
+}
+
+async function toMatchSolverSnapshot(
+  this: any,
+  received: BaseSolver,
+  testPathOriginal: string,
+  svgName?: string,
+): Promise<MatcherResult> {
+  return expect(getSolverSnapshotSvg({ solver: received })).toMatchSvgSnapshot(
+    testPathOriginal,
+    svgName,
   )
 }
 

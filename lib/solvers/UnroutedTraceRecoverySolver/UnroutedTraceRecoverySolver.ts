@@ -1,5 +1,6 @@
 import type { Point } from "@tscircuit/math-utils"
 import { distance, doSegmentsIntersect } from "@tscircuit/math-utils"
+import { calculateElbow } from "calculate-elbow"
 import { BaseSolver } from "lib/solvers/BaseSolver/BaseSolver"
 import { getConnectivityMapsFromInputProblem } from "lib/solvers/MspConnectionPairSolver/getConnectivityMapFromInputProblem"
 import {
@@ -19,7 +20,8 @@ import {
 } from "lib/solvers/SchematicTraceLinesSolver/SchematicTraceSingleLineSolver2/rect"
 import { visualizeInputProblem } from "lib/solvers/SchematicTracePipelineSolver/visualizeInputProblem"
 import type { InputProblem, PinId } from "lib/types/InputProblem"
-import type { FacingDirection } from "lib/utils/dir"
+import { dir, type FacingDirection } from "lib/utils/dir"
+import { getTraceChannelJunctions } from "./getTraceChannelJunctions"
 
 const ROUTE_CLEARANCE = 0.2
 const COORDINATE_TOLERANCE = 1e-9
@@ -86,12 +88,14 @@ const getOuterBounds = (obstacles: ObstacleRect[]) => {
   }
 }
 
-const getPerimeterCandidates = ({
+const getPinConnectionCandidates = ({
   connectionPair,
   obstacles,
+  channelObstacles = obstacles,
 }: {
   connectionPair: MspConnectionPair
   obstacles: ObstacleRect[]
+  channelObstacles?: ObstacleRect[]
 }): Point[][] => {
   const [firstPin, secondPin] = connectionPair.pins
   const firstEscapePoint = getEscapePoint({
@@ -106,14 +110,29 @@ const getPerimeterCandidates = ({
   const horizontalChannels = [
     outerBounds.minY - ROUTE_CLEARANCE,
     outerBounds.maxY + ROUTE_CLEARANCE,
+    ...channelObstacles.flatMap((obstacle) => [
+      obstacle.minY - ROUTE_CLEARANCE,
+      obstacle.maxY + ROUTE_CLEARANCE,
+    ]),
   ]
   const verticalChannels = [
     outerBounds.minX - ROUTE_CLEARANCE,
     outerBounds.maxX + ROUTE_CLEARANCE,
+    ...channelObstacles.flatMap((obstacle) => [
+      obstacle.minX - ROUTE_CLEARANCE,
+      obstacle.maxX + ROUTE_CLEARANCE,
+    ]),
   ]
-  const candidates: Point[][] = []
+  // Recovery uses actual text bounds, so try local elbows before the perimeter.
+  const candidates: Point[][] = [
+    calculateElbow(
+      { ...firstPin, facingDirection: firstPin._facingDirection! },
+      { ...secondPin, facingDirection: secondPin._facingDirection! },
+      { overshoot: ROUTE_CLEARANCE },
+    ),
+  ]
 
-  for (const channelY of horizontalChannels) {
+  for (const channelY of new Set(horizontalChannels)) {
     candidates.push(
       removeConsecutiveDuplicatePoints([
         firstPin,
@@ -126,7 +145,7 @@ const getPerimeterCandidates = ({
     )
   }
 
-  for (const channelX of verticalChannels) {
+  for (const channelX of new Set(verticalChannels)) {
     candidates.push(
       removeConsecutiveDuplicatePoints([
         firstPin,
@@ -186,16 +205,79 @@ const getUnconnectedPins = ({
   return connectionPair.pins.filter((pin) => !connectedPinIds.has(pin.pinId))
 }
 
+const pathsIntersect = (firstPath: Point[], secondPath: Point[]): boolean => {
+  for (let firstIndex = 0; firstIndex < firstPath.length - 1; firstIndex++) {
+    for (
+      let secondIndex = 0;
+      secondIndex < secondPath.length - 1;
+      secondIndex++
+    ) {
+      if (
+        doSegmentsIntersect(
+          firstPath[firstIndex]!,
+          firstPath[firstIndex + 1]!,
+          secondPath[secondIndex]!,
+          secondPath[secondIndex + 1]!,
+        )
+      ) {
+        return true
+      }
+    }
+  }
+  return false
+}
+
+const connectionPairPinsAreAlreadyConnected = ({
+  connectionPair,
+  sameNetTraces,
+}: {
+  connectionPair: MspConnectionPair
+  sameNetTraces: SolvedTracePath[]
+}): boolean => {
+  const [firstPin, secondPin] = connectionPair.pins
+  const connectedTraceIndexes = new Set(
+    sameNetTraces.flatMap((trace, index) =>
+      trace.pinIds.includes(firstPin.pinId) ? [index] : [],
+    ),
+  )
+
+  let previousSize = -1
+  while (connectedTraceIndexes.size !== previousSize) {
+    previousSize = connectedTraceIndexes.size
+    for (let traceIndex = 0; traceIndex < sameNetTraces.length; traceIndex++) {
+      if (connectedTraceIndexes.has(traceIndex)) continue
+      const trace = sameNetTraces[traceIndex]!
+      const connectsToComponent = [...connectedTraceIndexes].some(
+        (connectedTraceIndex) => {
+          const connectedTrace = sameNetTraces[connectedTraceIndex]!
+          return (
+            trace.pinIds.some((pinId) =>
+              connectedTrace.pinIds.includes(pinId),
+            ) || pathsIntersect(trace.tracePath, connectedTrace.tracePath)
+          )
+        },
+      )
+      if (connectsToComponent) connectedTraceIndexes.add(traceIndex)
+    }
+  }
+
+  return [...connectedTraceIndexes].some((traceIndex) =>
+    sameNetTraces[traceIndex]!.pinIds.includes(secondPin.pinId),
+  )
+}
+
 const getJunctionCandidates = ({
   connectionPair,
   sameNetTraces,
   obstacles,
   maxConnectionDistance,
+  junctionPoints = getJunctionPoints(sameNetTraces),
 }: {
   connectionPair: MspConnectionPair
   sameNetTraces: SolvedTracePath[]
   obstacles: ObstacleRect[]
   maxConnectionDistance: number
+  junctionPoints?: Point[]
 }): Point[][] => {
   const outerBounds = getOuterBounds(obstacles)
   const horizontalChannels = [
@@ -207,7 +289,6 @@ const getJunctionCandidates = ({
     outerBounds.maxX + ROUTE_CLEARANCE,
   ]
   const candidates: Point[][] = []
-  const junctionPoints = getJunctionPoints(sameNetTraces)
   const unconnectedPins = getUnconnectedPins({
     connectionPair,
     sameNetTraces,
@@ -288,6 +369,20 @@ const pathCollidesWithObstacles = ({
   const lastPathPin = connectionPair.pins.find((pin) =>
     pointsAreEqual(pin, lastPathPoint),
   )
+  // Endpoint exemptions must not allow a route through the back of a component.
+  for (const [pin, neighbor] of [
+    [firstPathPin, path[1]!],
+    [lastPathPin, path[path.length - 2]!],
+  ] as const) {
+    if (!pin?._facingDirection) continue
+    const outward = dir(pin._facingDirection)
+    if (
+      (neighbor.x - pin.x) * outward.x + (neighbor.y - pin.y) * outward.y <
+      -COORDINATE_TOLERANCE
+    ) {
+      return true
+    }
+  }
   const pathConnectsPairPins =
     firstPathPin !== undefined && lastPathPin !== undefined
   const firstChipObstacle = obstacles.find(
@@ -520,23 +615,42 @@ export class UnroutedTraceRecoverySolver extends BaseSolver {
     const sameNetTraces = existingTraces.filter(
       (trace) => trace.globalConnNetId === connectionPair.globalConnNetId,
     )
+    if (
+      connectionPairPinsAreAlreadyConnected({
+        connectionPair,
+        sameNetTraces,
+      })
+    ) {
+      return
+    }
     const junctionCandidates = getJunctionCandidates({
       connectionPair,
       sameNetTraces,
       obstacles,
       maxConnectionDistance: this.maxConnectionDistance,
     })
-    const perimeterCandidates = getPerimeterCandidates({
+    const pinConnectionCandidates = getPinConnectionCandidates({
       connectionPair,
       obstacles,
+      channelObstacles: [],
     })
-    const candidates = [...junctionCandidates, ...perimeterCandidates]
+    const candidates = [...junctionCandidates, ...pinConnectionCandidates].sort(
+      (firstPath, secondPath) =>
+        getPathLength(firstPath) - getPathLength(secondPath),
+    )
     const rejectComponentBoundaryTravel = hasParallelFailedConnection({
       connectionPair,
       failedConnectionPairs: this.failedConnectionPairs,
     })
 
+    let recoveredPath: Point[] | undefined
     for (const tracePath of candidates) {
+      if (
+        recoveredPath &&
+        getPathLength(tracePath) >= getPathLength(recoveredPath)
+      ) {
+        continue
+      }
       if (
         pathCollidesWithObstacles({
           path: tracePath,
@@ -556,13 +670,32 @@ export class UnroutedTraceRecoverySolver extends BaseSolver {
       ) {
         continue
       }
+      if (!recoveredPath) {
+        // Local channels shorten valid routes without recovering new connections.
+        candidates.push(
+          ...getPinConnectionCandidates({ connectionPair, obstacles }),
+          ...getJunctionCandidates({
+            connectionPair,
+            sameNetTraces,
+            obstacles,
+            maxConnectionDistance: this.maxConnectionDistance,
+            junctionPoints: getTraceChannelJunctions({
+              sameNetTraces,
+              obstacles,
+              clearance: ROUTE_CLEARANCE,
+            }),
+          }),
+        )
+      }
+      recoveredPath = tracePath
+    }
+    if (recoveredPath) {
       this.solvedUnroutedTraces.push({
         ...connectionPair,
-        tracePath,
+        tracePath: recoveredPath,
         mspConnectionPairIds: [connectionPair.mspPairId],
         pinIds: connectionPair.pins.map((pin) => pin.pinId),
       })
-      return
     }
   }
 

@@ -7,6 +7,11 @@ export interface RailNetLabelCornerPlacementSolverParams {
   inputProblem: InputProblem
   traces: SolvedTracePath[]
   netLabelPlacements: NetLabelPlacement[]
+  netLabelConnectorTraceIds?: ReadonlySet<string>
+  /** Reconsider moved corners, newly exposed corners, and generated connector detours. */
+  originalTraces?: SolvedTracePath[]
+  /** Revalidate crossed labels, in addition to changed corners when originalTraces is supplied. */
+  onlyOverlappingLabels?: boolean
 }
 
 export type Bounds = {
@@ -21,11 +26,13 @@ export type TraceCornerCandidate = {
   traceId: string
   distance: number
   /**
-   * True when the corner lines up with one of the trace's pins along the
-   * label's stub axis (same x for a vertical rail label), so the label reads as
-   * a clean stub off that pin rather than floating over a mid-trace bend.
+   * True when the corner is on a vertical rail that connects directly to one
+   * of the trace's endpoint pins, rather than on an arbitrary middle bend.
    */
   pinAligned: boolean
+  reroutedTracePath?: Point[]
+  /** A dedicated label connector replaced by a direct attachment to this corner. */
+  obsoleteConnectorTraceId?: string
 }
 
 export type CornerCandidateStatus =
