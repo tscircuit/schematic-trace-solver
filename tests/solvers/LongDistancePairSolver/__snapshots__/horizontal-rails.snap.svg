@@ -9,8 +9,8 @@ y-" data-x="2" data-y="-0.4" cx="320" cy="368.69565217391306" r="3" fill="hsl(3,
 y+" data-x="2" data-y="0.4" cx="320" cy="271.30434782608694" r="3" fill="hsl(2, 100%, 50%, 0.8)"/></g><g><circle data-type="point" data-label="C3.1
 y+" data-x="4" data-y="0.4" cx="563.4782608695652" cy="271.30434782608694" r="3" fill="hsl(243, 100%, 50%, 0.8)"/></g><g><circle data-type="point" data-label="C3.2
 y-" data-x="4" data-y="-0.4" cx="563.4782608695652" cy="368.69565217391306" r="3" fill="hsl(244, 100%, 50%, 0.8)"/></g><g><circle data-type="point" data-label="anchorPoint
-orientation: y+" data-x="0" data-y="0.6000000000000001" cx="76.52173913043478" cy="246.9565217391304" r="3" fill="hsl(40, 100%, 50%, 0.9)"/></g><g><circle data-type="point" data-label="anchorPoint
-orientation: y-" data-x="0" data-y="-0.6000000000000001" cx="76.52173913043478" cy="393.0434782608696" r="3" fill="hsl(40, 100%, 50%, 0.9)"/></g><g id="crosshair" style="display: none"><line id="crosshair-h" y1="0" y2="640" stroke="#666" stroke-width="0.5"/><line id="crosshair-v" x1="0" x2="640" stroke="#666" stroke-width="0.5"/><text id="coordinates" font-family="monospace" font-size="12" fill="#666"></text></g><script><![CDATA[
+orientation: y+" data-x="0" data-y="0.6000000000000001" cx="76.52173913043478" cy="246.9565217391304" r="3" fill="hsl(195, 100%, 50%, 0.9)"/></g><g><circle data-type="point" data-label="anchorPoint
+orientation: y-" data-x="0" data-y="-0.6000000000000001" cx="76.52173913043478" cy="393.0434782608696" r="3" fill="hsl(196, 100%, 50%, 0.9)"/></g><g id="crosshair" style="display: none"><line id="crosshair-h" y1="0" y2="640" stroke="#666" stroke-width="0.5"/><line id="crosshair-v" x1="0" x2="640" stroke="#666" stroke-width="0.5"/><text id="coordinates" font-family="monospace" font-size="12" fill="#666"></text></g><script><![CDATA[
               document.currentScript.parentElement.addEventListener('mousemove', (e) => {
                 const svg = e.currentTarget;
                 const rect = svg.getBoundingClientRect();
