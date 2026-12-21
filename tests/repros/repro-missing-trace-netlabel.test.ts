@@ -10,5 +10,15 @@ test("repro148 missing trace becomes net labels", () => {
 
   solver.solve()
 
+  const finalOutput = solver.sameNetJunctionAlignmentSolver!.getOutput()
+  const resetLabels = finalOutput.netLabelPlacements.filter(
+    (label) => label.netId === "RESET",
+  )
+
+  expect(solver.longDistancePairSolver!.getOutput().newTraces).toHaveLength(0)
+  expect(resetLabels.map((label) => label.pinIds)).toEqual([
+    ["R3.2"],
+    ["SW2.1"],
+  ])
   expect(solver).toMatchSolverSnapshot(import.meta.path)
 })

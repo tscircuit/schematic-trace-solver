@@ -11,6 +11,40 @@ import { SchematicTraceSingleLineSolver2 } from "./SchematicTraceSingleLineSolve
 import type { Guideline } from "../GuidelinesSolver/GuidelinesSolver"
 import { visualizeGuidelines } from "../GuidelinesSolver/visualizeGuidelines"
 import type { Point } from "@tscircuit/math-utils"
+import { getPinDirectionCandidates } from "./SchematicTraceSingleLineSolver/getPinDirection"
+
+const shouldPreferExteriorDetours = ({
+  connectionPair,
+  allConnectionPairs,
+  inputProblem,
+}: {
+  connectionPair: MspConnectionPair
+  allConnectionPairs: MspConnectionPair[]
+  inputProblem: InputProblem
+}) => {
+  const [firstPin, secondPin] = connectionPair.pins
+  const belongsToNetConnection = inputProblem.netConnections.some(
+    (netConnection) =>
+      netConnection.pinIds.includes(firstPin.pinId) &&
+      netConnection.pinIds.includes(secondPin.pinId),
+  )
+  if (belongsToNetConnection) return true
+
+  return allConnectionPairs.some((otherPair) => {
+    if (otherPair === connectionPair) return false
+
+    const [otherFirstPin, otherSecondPin] = otherPair.pins
+    const sameOrder =
+      firstPin.chipId === otherFirstPin.chipId &&
+      secondPin.chipId === otherSecondPin.chipId
+    if (sameOrder) return true
+
+    return (
+      firstPin.chipId === otherSecondPin.chipId &&
+      secondPin.chipId === otherFirstPin.chipId
+    )
+  })
+}
 
 export interface SolvedTracePath extends MspConnectionPair {
   tracePath: Point[]
@@ -29,6 +63,7 @@ export class SchematicTraceLinesSolver extends BaseSolver {
   chipMap: Record<string, InputChip>
 
   currentConnectionPair: MspConnectionPair | null = null
+  retryingWithoutNetLabelClearance = false
 
   solvedTracePaths: Array<SolvedTracePath> = []
   failedConnectionPairs: Array<MspConnectionPair & { error?: string }> = []
@@ -68,6 +103,7 @@ export class SchematicTraceLinesSolver extends BaseSolver {
     if (this.activeSubSolver?.solved) {
       this.solvedTracePaths.push({
         ...this.currentConnectionPair!,
+        pins: this.activeSubSolver.pins,
         tracePath: this.activeSubSolver!.solvedTracePath!,
         mspConnectionPairIds: [this.currentConnectionPair!.mspPairId],
         pinIds: [
@@ -77,8 +113,33 @@ export class SchematicTraceLinesSolver extends BaseSolver {
       })
       this.activeSubSolver = null
       this.currentConnectionPair = null
+      this.retryingWithoutNetLabelClearance = false
     }
     if (this.activeSubSolver?.failed) {
+      if (
+        this.currentConnectionPair &&
+        !this.retryingWithoutNetLabelClearance &&
+        this.activeSubSolver.hasAmbiguousPinDirections
+      ) {
+        const connectionPair = this.currentConnectionPair
+        this.retryingWithoutNetLabelClearance = true
+        this.activeSubSolver = new SchematicTraceSingleLineSolver2({
+          inputProblem: this.inputProblem,
+          pins: connectionPair.pins.map((pin) => ({
+            ...pin,
+          })) as MspConnectionPair["pins"],
+          connectionPair,
+          chipMap: this.chipMap,
+          preferExteriorDetours: shouldPreferExteriorDetours({
+            connectionPair,
+            allConnectionPairs: this.mspConnectionPairs,
+            inputProblem: this.inputProblem,
+          }),
+          reserveNetLabelClearance: false,
+        })
+        return
+      }
+
       // Record the failure for this connection and continue to the next pair
       if (this.currentConnectionPair) {
         this.failedConnectionPairs.push({
@@ -88,6 +149,7 @@ export class SchematicTraceLinesSolver extends BaseSolver {
       }
       this.activeSubSolver = null
       this.currentConnectionPair = null
+      this.retryingWithoutNetLabelClearance = false
       // Do not fail the whole solver; proceed to schedule the next pair
     }
 
@@ -104,14 +166,33 @@ export class SchematicTraceLinesSolver extends BaseSolver {
     }
 
     this.currentConnectionPair = connectionPair
+    this.retryingWithoutNetLabelClearance = false
 
-    const { pins } = connectionPair
+    // Corner pins can legitimately face either adjacent edge. Keep their
+    // inferred direction local to this route so solving one branch cannot
+    // constrain a later branch that shares the same corner pin. Pins with one
+    // geometric direction retain the established shared representation.
+    const hasAmbiguousCornerPin = connectionPair.pins.some((pin) => {
+      if (pin._facingDirection) return false
+      const chip = this.chipMap[pin.chipId]
+      return chip && getPinDirectionCandidates(pin, chip).length > 1
+    })
+    const pins = hasAmbiguousCornerPin
+      ? (connectionPair.pins.map((pin) => ({
+          ...pin,
+        })) as MspConnectionPair["pins"])
+      : connectionPair.pins
 
     this.activeSubSolver = new SchematicTraceSingleLineSolver2({
       inputProblem: this.inputProblem,
       pins,
       connectionPair,
       chipMap: this.chipMap,
+      preferExteriorDetours: shouldPreferExteriorDetours({
+        connectionPair,
+        allConnectionPairs: this.mspConnectionPairs,
+        inputProblem: this.inputProblem,
+      }),
     })
   }
 

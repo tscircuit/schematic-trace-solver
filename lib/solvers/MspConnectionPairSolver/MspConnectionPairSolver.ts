@@ -13,7 +13,11 @@ import { arePinsInDifferentSchematicSections } from "../../utils/arePinsInDiffer
 import { visualizeInputProblem } from "../SchematicTracePipelineSolver/visualizeInputProblem"
 import { doesPairCrossRestrictedCenterLines } from "./doesPairCrossRestrictedCenterLines"
 import { getConnectivityMapsFromInputProblem } from "./getConnectivityMapFromInputProblem"
+import { getGroundConnectionPolicy } from "./getGroundConnectionPolicy"
 import { getOrthogonalMinimumSpanningTree } from "./getMspConnectionPairsFromPins"
+import { getLabeledConnectionRouteReason } from "./isLabeledPeripheralConnection"
+import { shouldSeparateGroundNetRows } from "./shouldSeparateGroundNetRows"
+import { getParallelRailPairs, getRailPairKey } from "./getParallelRailPairs"
 
 export type MspConnectionPairId = string
 export const DEFAULT_MAX_MSP_PAIR_DISTANCE = 1
@@ -25,6 +29,8 @@ export type MspConnectionPair = {
   dcConnNetId: string
   globalConnNetId: string
   userNetId?: string
+  /** The trace replaces fallback labels that could not fit between its pins. */
+  suppressNetLabel?: boolean
   pins: [InputPin & { chipId: string }, InputPin & { chipId: string }]
 }
 
@@ -32,6 +38,7 @@ export class MspConnectionPairSolver extends BaseSolver {
   inputProblem: InputProblem
 
   mspConnectionPairs: MspConnectionPair[] = []
+  mspConnectionPairIds = new Set<MspConnectionPairId>()
   dcConnMap: ConnectivityMap
   globalConnMap: ConnectivityMap
   queuedDcNetIds: string[]
@@ -41,11 +48,14 @@ export class MspConnectionPairSolver extends BaseSolver {
   pinMap: Record<string, InputPin & { chipId: string }>
   userNetIdByPinId: Record<string, string | undefined>
   directConnectionPinPairKeys: Set<string>
+  private canRouteGroundPair: (firstPinId: PinId, secondPinId: PinId) => boolean
+  private parallelRailPairKeys: Set<string>
 
   constructor({ inputProblem }: { inputProblem: InputProblem }) {
     super()
 
     this.inputProblem = inputProblem
+    this.canRouteGroundPair = getGroundConnectionPolicy(inputProblem)
     this.maxMspPairDistance =
       inputProblem.maxMspPairDistance ?? DEFAULT_MAX_MSP_PAIR_DISTANCE
 
@@ -53,6 +63,11 @@ export class MspConnectionPairSolver extends BaseSolver {
       getConnectivityMapsFromInputProblem(inputProblem)
     this.dcConnMap = directConnMap
     this.globalConnMap = netConnMap
+    this.parallelRailPairKeys = getParallelRailPairs(
+      inputProblem,
+      netConnMap,
+      this.maxMspPairDistance,
+    ).pairKeys
 
     this.pinMap = {}
     for (const chip of inputProblem.chips) {
@@ -94,6 +109,13 @@ export class MspConnectionPairSolver extends BaseSolver {
     }
   }
 
+  private addMspConnectionPair(pair: MspConnectionPair) {
+    if (this.mspConnectionPairIds.has(pair.mspPairId)) return
+
+    this.mspConnectionPairIds.add(pair.mspPairId)
+    this.mspConnectionPairs.push(pair)
+  }
+
   override _step() {
     if (this.queuedDcNetIds.length === 0) {
       this.solved = true
@@ -113,13 +135,26 @@ export class MspConnectionPairSolver extends BaseSolver {
       const [pin1, pin2] = directlyConnectedPins
       const p1 = this.pinMap[pin1!]!
       const p2 = this.pinMap[pin2!]!
+      if (!this.canRouteGroundPair(pin1!, pin2!)) return
       const pinPairKey = getPinPairKey([pin1!, pin2!])
       // Explicit source traces are classified by straight-line distance when
       // their input is created; named nets retain the orthogonal route metric.
-      const pairDistance = this.directConnectionPinPairKeys.has(pinPairKey)
-        ? distance(p1, p2)
-        : Math.abs(p1.x - p2.x) + Math.abs(p1.y - p2.y)
-      if (pairDistance > this.maxMspPairDistance) {
+      let pairDistance = Math.abs(p1.x - p2.x) + Math.abs(p1.y - p2.y)
+      if (this.directConnectionPinPairKeys.has(pinPairKey)) {
+        pairDistance = distance(p1, p2)
+      }
+      // Labeled one-pin peripherals and opposed pins whose fallback labels
+      // cannot fit need a real trace even when they are far apart.
+      const labeledConnectionRouteReason = getLabeledConnectionRouteReason({
+        inputProblem: this.inputProblem,
+        chipMap: this.chipMap,
+        pins: [p1, p2],
+      })
+      if (
+        pairDistance > this.maxMspPairDistance &&
+        !this.parallelRailPairKeys.has(getRailPairKey(pin1!, pin2!)) &&
+        !labeledConnectionRouteReason
+      ) {
         // Too far apart; skip creating an MSP pair for this net
         return
       }
@@ -146,12 +181,16 @@ export class MspConnectionPairSolver extends BaseSolver {
       const globalConnNetId = this.globalConnMap.getNetConnectedToId(pin1!)!
       const userNetId =
         this.userNetIdByPinId[pin1!] ?? this.userNetIdByPinId[pin2!]
+      const suppressNetLabel =
+        pairDistance > this.maxMspPairDistance &&
+        labeledConnectionRouteReason === "overlapping-fallback-labels"
 
-      this.mspConnectionPairs.push({
+      this.addMspConnectionPair({
         mspPairId: `${pin1}-${pin2}`,
         dcConnNetId: dcNetId,
         globalConnNetId,
         userNetId,
+        suppressNetLabel,
         pins: [p1, p2],
       })
 
@@ -164,27 +203,48 @@ export class MspConnectionPairSolver extends BaseSolver {
       PinId,
       InputPin & { chipId: string }
     >
-    const msp = getOrthogonalMinimumSpanningTree(
-      directlyConnectedPins.map((p) => this.pinMap[p]!).filter(Boolean),
-      {
-        maxDistance: this.maxMspPairDistance,
-        forbidEdge: (a, b) =>
-          arePinsInDifferentSchematicSections(
-            this.inputProblem,
-            a as InputPin & { chipId: string },
-            b as InputPin & { chipId: string },
-          ) ||
-          doesPairCrossRestrictedCenterLines({
-            inputProblem: this.inputProblem,
-            chipMap: this.chipMap,
-            pinIdMap,
-            p1: a as InputPin & { chipId: string },
-            p2: b as InputPin & { chipId: string },
-          }),
-      },
+    const userNetId = this.userNetIdByPinId[directlyConnectedPins[0]!]
+    const netConnection = this.inputProblem.netConnections.find(
+      (connection) => connection.netId === userNetId,
     )
+    const directlyConnectedPinObjects = directlyConnectedPins.map(
+      (pinId) => this.pinMap[pinId]!,
+    )
+    const msp = getOrthogonalMinimumSpanningTree(directlyConnectedPinObjects, {
+      forbidEdge: (a, b) =>
+        (Math.abs(a.x - b.x) + Math.abs(a.y - b.y) > this.maxMspPairDistance &&
+          !this.parallelRailPairKeys.has(getRailPairKey(a.pinId, b.pinId))) ||
+        !this.canRouteGroundPair(a.pinId, b.pinId) ||
+        shouldSeparateGroundNetRows({
+          netConnection,
+          netPins: directlyConnectedPinObjects,
+          pin1: a,
+          pin2: b,
+        }) ||
+        arePinsInDifferentSchematicSections(this.inputProblem, a, b) ||
+        doesPairCrossRestrictedCenterLines({
+          inputProblem: this.inputProblem,
+          chipMap: this.chipMap,
+          pinIdMap,
+          p1: a,
+          p2: b,
+        }),
+    })
 
-    for (const [pin1, pin2] of msp) {
+    for (let [pin1, pin2] of msp) {
+      // Extended rails replace long-distance recovery, which visits pins in
+      // connectivity order. Preserve that order so an unchanged rail keeps
+      // its label at the same endpoint.
+      if (
+        this.parallelRailPairKeys.has(getRailPairKey(pin1!, pin2!)) &&
+        Math.abs(this.pinMap[pin1!]!.x - this.pinMap[pin2!]!.x) +
+          Math.abs(this.pinMap[pin1!]!.y - this.pinMap[pin2!]!.y) >
+          this.maxMspPairDistance &&
+        directlyConnectedPins.indexOf(pin1!) >
+          directlyConnectedPins.indexOf(pin2!)
+      ) {
+        ;[pin1, pin2] = [pin2, pin1]
+      }
       const p1Obj = this.pinMap[pin1!]!
       const p2Obj = this.pinMap[pin2!]!
       if (
@@ -206,13 +266,13 @@ export class MspConnectionPairSolver extends BaseSolver {
       }
 
       const globalConnNetId = this.globalConnMap.getNetConnectedToId(pin1!)!
-      const userNetId =
+      const pairUserNetId =
         this.userNetIdByPinId[pin1!] ?? this.userNetIdByPinId[pin2!]
-      this.mspConnectionPairs.push({
+      this.addMspConnectionPair({
         mspPairId: `${pin1}-${pin2}`,
         dcConnNetId: dcNetId,
         globalConnNetId,
-        userNetId,
+        userNetId: pairUserNetId,
         pins: [p1Obj, p2Obj],
       })
     }
