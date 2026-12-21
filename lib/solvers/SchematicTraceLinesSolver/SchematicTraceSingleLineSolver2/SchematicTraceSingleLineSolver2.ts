@@ -7,9 +7,15 @@ import { getDimsForOrientation } from "lib/solvers/NetLabelPlacementSolver/Singl
 import { visualizeInputProblem } from "lib/solvers/SchematicTracePipelineSolver/visualizeInputProblem"
 import type { InputChip, InputProblem } from "lib/types/InputProblem"
 import type { FacingDirection } from "lib/utils/dir"
+import { getInlineNetLabelSize } from "lib/utils/getInlineNetLabelSize"
+import { getNetLabelWidthForConnection } from "lib/utils/getNetLabelWidthForConnection"
 import { getTextBoxBounds, type RectPadding } from "lib/utils/textBoxBounds"
-import { getPinDirection } from "../SchematicTraceSingleLineSolver/getPinDirection"
-import { calculateDirectShortPath } from "./calculateDirectShortPath"
+import { getPinDirectionCandidates } from "../SchematicTraceSingleLineSolver/getPinDirection"
+import {
+  calculateDirectShortPath,
+  pathMatchesPinDirections,
+  segmentDirection,
+} from "./calculateDirectShortPath"
 import {
   findFirstCollision,
   isHorizontal,
@@ -34,6 +40,10 @@ import {
 } from "./rect"
 
 type PathKey = string
+
+const DEFAULT_ELBOW_OVERSHOOT = 0.2
+const INLINE_LABEL_END_CLEARANCE = 0.05
+const ENDPOINT_EPSILON = 1e-9
 
 const calculateElbowForPins = ({
   pin1,
@@ -77,6 +87,58 @@ const pinsFaceEachOther = ({
     : pin1._facingDirection === "y-" && pin2._facingDirection === "y+"
 }
 
+const getPathLength = (points: Point[]) => {
+  let length = 0
+  for (let i = 0; i < points.length - 1; i++) {
+    length +=
+      Math.abs(points[i + 1]!.x - points[i]!.x) +
+      Math.abs(points[i + 1]!.y - points[i]!.y)
+  }
+  return length
+}
+
+const getInitialPathForPins = ({
+  pins,
+  obstacles,
+}: {
+  pins: MspConnectionPair["pins"]
+  obstacles: ObstacleRect[]
+}): { path: Point[]; isDirectShortPath: boolean } => {
+  const [pin1, pin2] = pins
+  const directShortPath = calculateDirectShortPath(pin1, pin2)
+  const defaultElbow = calculateElbowForPins({
+    pin1,
+    pin2,
+    overshoot: DEFAULT_ELBOW_OVERSHOOT,
+  })
+  const routingDistance = Math.abs(pin1.x - pin2.x) + Math.abs(pin1.y - pin2.y)
+  const adaptiveElbow = calculateElbowForPins({
+    pin1,
+    pin2,
+    overshoot: Math.min(
+      DEFAULT_ELBOW_OVERSHOOT,
+      Math.max(0.02, routingDistance / 4),
+    ),
+  })
+  const adaptiveElbowIsShorter =
+    getPathLength(adaptiveElbow) < getPathLength(defaultElbow)
+  const defaultElbowBacktracks =
+    getPathLength(defaultElbow) > routingDistance + 1e-9
+  const shouldUseAdaptiveElbow =
+    findFirstCollision(adaptiveElbow, obstacles) === null &&
+    ((pinsFaceEachOther({ pin1, pin2 }) &&
+      defaultElbowBacktracks &&
+      adaptiveElbowIsShorter) ||
+      findFirstCollision(defaultElbow, obstacles) !== null)
+
+  return {
+    path:
+      directShortPath ??
+      (shouldUseAdaptiveElbow ? adaptiveElbow : defaultElbow),
+    isDirectShortPath: directShortPath !== null,
+  }
+}
+
 export class SchematicTraceSingleLineSolver2 extends BaseSolver {
   pins: MspConnectionPair["pins"]
   connectionPair?: MspConnectionPair
@@ -89,86 +151,126 @@ export class SchematicTraceSingleLineSolver2 extends BaseSolver {
   aabb: { minX: number; maxX: number; minY: number; maxY: number }
 
   baseElbow: Point[]
+  preferExteriorDetours: boolean
+  reserveNetLabelClearance: boolean
 
   solvedTracePath: Point[] | null = null
 
-  private queue: Array<{ path: Point[]; collisionRects: Set<ObstacleRect> }> =
-    []
+  private queue: Array<{
+    path: Point[]
+    collisionRects: Set<ObstacleRect>
+    directions: readonly [FacingDirection, FacingDirection]
+  }> = []
   private visited: Set<PathKey> = new Set()
+  private inferredPinIndexes = new Set<number>()
+  private readonly compactPinBridge: Point[] | null
+  hasAmbiguousPinDirections = false
 
   constructor(params: {
     pins: MspConnectionPair["pins"]
     connectionPair?: MspConnectionPair
     inputProblem: InputProblem
     chipMap: Record<string, InputChip>
+    preferExteriorDetours?: boolean
+    reserveNetLabelClearance?: boolean
   }) {
     super()
     this.pins = params.pins
     this.connectionPair = params.connectionPair
     this.inputProblem = params.inputProblem
     this.chipMap = params.chipMap
-
-    // Ensure facing directions are present
-    for (const pin of this.pins) {
-      if (!pin._facingDirection) {
-        const chip = this.chipMap[pin.chipId]
-        pin._facingDirection = getPinDirection(pin, chip)
-      }
-    }
+    this.preferExteriorDetours = params.preferExteriorDetours ?? true
+    this.reserveNetLabelClearance = params.reserveNetLabelClearance ?? true
 
     // Build obstacle rects from chips and schematic text boxes. Text boxes are
     // padded by the label footprint for this net so labels have clearance too.
     this.obstacles = getObstacleRects(this.inputProblem, {
-      textBoxPadding: this.getTextBoxPaddingForConnectionPair(),
+      textBoxPadding: this.reserveNetLabelClearance
+        ? this.getTextBoxPaddingForConnectionPair()
+        : undefined,
     })
     this.textObstacles = new Set(this.obstacles.filter(isTextBoxObstacle))
     const endpointChipIds = new Set(this.pins.map((pin) => pin.chipId))
+    // Same-chip routes also need these obstacles so they can escape around
+    // attached text after a narrow chip-to-text channel is closed.
     this.endpointTextObstacles = new Set(
-      endpointChipIds.size > 1
-        ? this.obstacles
-            .filter(isTextBoxObstacle)
-            .filter(
-              (obstacle) =>
-                obstacle.textBox.chipId !== undefined &&
-                endpointChipIds.has(obstacle.textBox.chipId),
-            )
-        : [],
+      this.obstacles
+        .filter(isTextBoxObstacle)
+        .filter(
+          (obstacle) =>
+            obstacle.textBox.chipId !== undefined &&
+            endpointChipIds.has(obstacle.textBox.chipId),
+        ),
     )
 
-    const [pin1, pin2] = this.pins
-    const directShortPath = calculateDirectShortPath(pin1, pin2)
-    const defaultElbow = calculateElbowForPins({
-      pin1,
-      pin2,
-      overshoot: 0.2,
+    const directionOptions = this.pins.map((pin, pinIndex) => {
+      if (pin._facingDirection) return [pin._facingDirection]
+      this.inferredPinIndexes.add(pinIndex)
+      const connectedPin = this.pins[pinIndex === 0 ? 1 : 0]
+      return getPinDirectionCandidates(
+        pin,
+        this.chipMap[pin.chipId],
+        connectedPin,
+      )
     })
-    const routingDistance =
-      Math.abs(pin1.x - pin2.x) + Math.abs(pin1.y - pin2.y)
-    const adaptiveElbow = calculateElbowForPins({
-      pin1,
-      pin2,
-      overshoot: Math.min(0.2, Math.max(0.02, routingDistance / 4)),
-    })
-    const adaptiveElbowIsShorter =
-      this.pathLength(adaptiveElbow) < this.pathLength(defaultElbow)
-    const defaultElbowBacktracks =
-      this.pathLength(defaultElbow) > routingDistance + 1e-9
-    const shouldUseAdaptiveElbow =
-      findFirstCollision(adaptiveElbow, this.obstacles) === null &&
-      ((pinsFaceEachOther({ pin1, pin2 }) &&
-        defaultElbowBacktracks &&
-        adaptiveElbowIsShorter) ||
-        findFirstCollision(defaultElbow, this.obstacles) !== null)
+    const directionPairs = directionOptions[0]!.flatMap(
+      (firstDirection, firstIndex) =>
+        directionOptions[1]!.map((secondDirection, secondIndex) => ({
+          directions: [firstDirection, secondDirection] as const,
+          preferenceIndex: firstIndex + secondIndex,
+        })),
+    )
+    this.hasAmbiguousPinDirections = directionOptions.some(
+      (directions) => directions.length > 1,
+    )
+    const rankedDirectionPairs = directionPairs
+      .map(({ directions, preferenceIndex }) => {
+        const candidatePins = this.pins.map((pin, index) => ({
+          ...pin,
+          _facingDirection: directions[index]!,
+        })) as MspConnectionPair["pins"]
+        const initialPath = getInitialPathForPins({
+          pins: candidatePins,
+          obstacles: this.obstacles,
+        })
+        return {
+          directions,
+          baseElbow: initialPath.path,
+          isDirectShortPath: initialPath.isDirectShortPath,
+          preferenceIndex,
+          collisionCount:
+            findFirstCollision(initialPath.path, this.obstacles) === null
+              ? 0
+              : 1,
+          pathLength: getPathLength(initialPath.path),
+        }
+      })
+      .sort(
+        (first, second) =>
+          first.collisionCount - second.collisionCount ||
+          first.pathLength - second.pathLength ||
+          first.preferenceIndex - second.preferenceIndex,
+      )
 
-    // Build initial elbow path
-    this.baseElbow = defaultElbow
-    if (shouldUseAdaptiveElbow) {
-      this.baseElbow = adaptiveElbow
+    const preferredCandidate = rankedDirectionPairs[0]!
+    for (const [pinIndex, pin] of this.pins.entries()) {
+      pin._facingDirection = preferredCandidate.directions[pinIndex]
     }
-    if (directShortPath) {
-      this.baseElbow = directShortPath
+
+    const [pin1, pin2] = this.pins
+    this.compactPinBridge = preferredCandidate.isDirectShortPath
+      ? null
+      : this.getCompactPinBridge(preferredCandidate.baseElbow)
+    this.baseElbow = this.compactPinBridge ?? preferredCandidate.baseElbow
+
+    // Short paths are generated by a dedicated routine that validates both
+    // endpoint directions. Preserve the established behavior of accepting
+    // that local connection directly instead of sending it through obstacle
+    // detour search, which can turn overlapping endpoint symbols into two
+    // fallback labels.
+    if (preferredCandidate.isDirectShortPath) {
+      this.solvedTracePath = preferredCandidate.baseElbow
     }
-    this.solvedTracePath = directShortPath
 
     // Bounds defined by PA and PB
     this.aabb = aabbFromPoints(
@@ -176,9 +278,21 @@ export class SchematicTraceSingleLineSolver2 extends BaseSolver {
       { x: pin2.x, y: pin2.y },
     )
 
-    // Seed search
-    this.queue.push({ path: this.baseElbow, collisionRects: new Set() })
-    this.visited.add(pathKey(this.baseElbow))
+    // A corner pin has more than one geometrically valid outward direction.
+    // Seed each distinct elbow so obstacle routing, rather than component type,
+    // decides which direction is usable.
+    for (const candidate of rankedDirectionPairs) {
+      const path =
+        candidate === preferredCandidate ? this.baseElbow : candidate.baseElbow
+      const key = pathKey(path)
+      if (this.visited.has(key)) continue
+      this.visited.add(key)
+      this.queue.push({
+        path,
+        collisionRects: new Set(),
+        directions: candidate.directions,
+      })
+    }
   }
 
   override getConstructorParams(): ConstructorParameters<
@@ -189,7 +303,72 @@ export class SchematicTraceSingleLineSolver2 extends BaseSolver {
       pins: this.pins,
       connectionPair: this.connectionPair,
       inputProblem: this.inputProblem,
+      preferExteriorDetours: this.preferExteriorDetours,
+      reserveNetLabelClearance: this.reserveNetLabelClearance,
     }
+  }
+
+  private getCompactPinBridge(path: Point[]): Point[] | null {
+    const [first, second] = this.pins
+    if (
+      path.length !== 4 ||
+      first.chipId !== second.chipId ||
+      first._facingDirection !== second._facingDirection ||
+      getPathLength([first, second]) >
+        DEFAULT_ELBOW_OVERSHOOT + ENDPOINT_EPSILON
+    ) {
+      return null
+    }
+
+    const directConnection = this.inputProblem.directConnections.find(
+      ({ pinIds }) =>
+        pinIds.includes(first.pinId) && pinIds.includes(second.pinId),
+    )
+    if (!directConnection) return null
+
+    // Only resize an elbow affected by the padding exception. The label
+    // placer still checks the resulting runs for room beside the wire.
+    const [start, end] = [path[1]!, path[2]!]
+    const meetsTextPadding = [...this.endpointTextObstacles].some(
+      (obstacle) =>
+        segmentIntersectsRect(start, end, obstacle) &&
+        !segmentIntersectsRect(start, end, getTextBoxBounds(obstacle.textBox)),
+    )
+    if (!meetsTextPadding) return path
+
+    const net = this.inputProblem.netConnections.find((connection) => {
+      if (!connection.allowInlineNetLabel || !connection.netId) return false
+      const matchingPins = this.pins.filter((pin) =>
+        connection.pinIds.includes(pin.pinId),
+      ).length
+      // A multi-pin net can label a routed component through either pin.
+      return (
+        matchingPins === 2 ||
+        (matchingPins === 1 && connection.pinIds.length > 2)
+      )
+    })
+    const labelConnection =
+      net ??
+      (directConnection.allowInlineNetLabel && directConnection.netId
+        ? directConnection
+        : undefined)
+    if (!labelConnection) return path
+
+    const { width } = getInlineNetLabelSize(labelConnection)
+    const overshoot = width + 2 * INLINE_LABEL_END_CLEARANCE
+    if (overshoot <= DEFAULT_ELBOW_OVERSHOOT) return path
+
+    const labelSizedPath = calculateElbowForPins({
+      pin1: first,
+      pin2: second,
+      overshoot,
+    })
+    return findFirstCollision(
+      labelSizedPath,
+      getObstacleRects(this.inputProblem),
+    )
+      ? path
+      : labelSizedPath
   }
 
   private getTextBoxPaddingForConnectionPair(): RectPadding {
@@ -201,7 +380,12 @@ export class SchematicTraceSingleLineSolver2 extends BaseSolver {
     const orientations =
       this.inputProblem.availableNetLabelOrientations[netId] ??
       (["x+", "x-", "y+", "y-"] as FacingDirection[])
-    const netLabelWidth = this.getNetLabelWidthForConnectionPair(netId)
+    const netLabelWidth = getNetLabelWidthForConnection({
+      inputProblem: this.inputProblem,
+      netId,
+      pinIds: this.pins.map((pin) => pin.pinId),
+      isPortOnlyLabel: false,
+    })
     const netLabelHeight = this.getNetLabelHeightForConnectionPair(netId)
     const padding: Required<RectPadding> = {
       minX: 0,
@@ -239,28 +423,6 @@ export class SchematicTraceSingleLineSolver2 extends BaseSolver {
     return padding
   }
 
-  private getNetLabelWidthForConnectionPair(netId: string) {
-    const ncWidth = this.inputProblem.netConnections.find(
-      (nc) => nc.netId === netId,
-    )?.netLabelWidth
-    if (ncWidth !== undefined) return ncWidth
-
-    const dcWidthByNetId = this.inputProblem.directConnections.find(
-      (dc) => dc.netId === netId,
-    )?.netLabelWidth
-    if (dcWidthByNetId !== undefined) return dcWidthByNetId
-
-    const pinIds = this.pins.map((p) => p.pinId)
-    const dcWidthByPinId = this.inputProblem.directConnections.find((dc) =>
-      dc.pinIds.some((pid) => pinIds.includes(pid)),
-    )?.netLabelWidth
-    if (dcWidthByPinId !== undefined) return dcWidthByPinId
-
-    return this.inputProblem.netConnections.find((nc) =>
-      nc.pinIds.some((pid) => pinIds.includes(pid)),
-    )?.netLabelWidth
-  }
-
   private getNetLabelHeightForConnectionPair(netId: string) {
     const ncHeight = this.inputProblem.netConnections.find(
       (nc) => nc.netId === netId,
@@ -280,13 +442,7 @@ export class SchematicTraceSingleLineSolver2 extends BaseSolver {
   }
 
   private pathLength(pts: Point[]): number {
-    let sum = 0
-    for (let i = 0; i < pts.length - 1; i++) {
-      sum +=
-        Math.abs(pts[i + 1]!.x - pts[i]!.x) +
-        Math.abs(pts[i + 1]!.y - pts[i]!.y)
-    }
-    return sum
+    return getPathLength(pts)
   }
 
   private getPinBandPenalty(path: Point[]): number {
@@ -330,28 +486,38 @@ export class SchematicTraceSingleLineSolver2 extends BaseSolver {
       return
     }
 
-    const { path, collisionRects } = state
+    const { path, collisionRects, directions } = state
 
     const [PA, PB] = this.pins
     const collision = findFirstCollision(path, this.obstacles, {
       excludeRectsForSegment: (segIndex) => {
         const lastSegIndex = path.length - 2
         const excludedRects = new Set<ObstacleRect>()
+        const segmentStart = path[segIndex]!
+        const segmentEnd = path[segIndex + 1]!
 
-        if (segIndex === 0 || segIndex === lastSegIndex) {
+        const oppositeTerminalPin =
+          segIndex === 0 ? PB : segIndex === lastSegIndex ? PA : null
+        if (oppositeTerminalPin) {
           for (const textObstacle of this.textObstacles) {
-            excludedRects.add(textObstacle)
+            // Preserve the existing terminal-segment clearance exception, but
+            // do not let a segment that wraps around the opposite endpoint cut
+            // through that component's actual text.
+            const textBounds = getTextBoxBounds(textObstacle.textBox)
+            if (
+              textObstacle.textBox.chipId !== oppositeTerminalPin.chipId ||
+              !segmentIntersectsRect(segmentStart, segmentEnd, textBounds)
+            ) {
+              excludedRects.add(textObstacle)
+            }
           }
         }
 
-        const segmentStart = path[segIndex]!
-        const segmentEnd = path[segIndex + 1]!
-        const endpointEpsilon = 1e-9
         const segmentTouchesPin = (pin: MspConnectionPair["pins"][number]) =>
           [segmentStart, segmentEnd].some(
             (point) =>
-              Math.abs(point.x - pin.x) <= endpointEpsilon &&
-              Math.abs(point.y - pin.y) <= endpointEpsilon,
+              Math.abs(point.x - pin.x) <= ENDPOINT_EPSILON &&
+              Math.abs(point.y - pin.y) <= ENDPOINT_EPSILON,
           )
 
         for (const pin of this.pins) {
@@ -378,18 +544,21 @@ export class SchematicTraceSingleLineSolver2 extends BaseSolver {
             : segIndex === lastSegIndex - 1
               ? lastSegIndex - 2
               : null
+        const isSameSidePinBridge =
+          path === this.compactPinBridge && segIndex === 1
         if (
-          adjacentEndpointSegIndex !== null &&
-          adjacentEndpointSegIndex >= 0 &&
-          adjacentEndpointSegIndex < lastSegIndex &&
-          this.isSegmentOutsidePinBand(
-            path[adjacentEndpointSegIndex]!,
-            path[adjacentEndpointSegIndex + 1]!,
-          )
+          isSameSidePinBridge ||
+          (adjacentEndpointSegIndex !== null &&
+            adjacentEndpointSegIndex >= 0 &&
+            adjacentEndpointSegIndex < lastSegIndex &&
+            this.isSegmentOutsidePinBand(
+              path[adjacentEndpointSegIndex]!,
+              path[adjacentEndpointSegIndex + 1]!,
+            ))
         ) {
           for (const textObstacle of this.endpointTextObstacles) {
-            // Outside-pin-band routing may cross label padding around endpoint
-            // text, but the actual text bounds remain a hard obstacle.
+            // These routes may cross label padding around endpoint text.
+            // The actual text bounds remain a hard obstacle.
             const textBounds = getTextBoxBounds(textObstacle.textBox)
             if (!segmentIntersectsRect(segmentStart, segmentEnd, textBounds)) {
               excludedRects.add(textObstacle)
@@ -410,8 +579,21 @@ export class SchematicTraceSingleLineSolver2 extends BaseSolver {
         Math.abs(p.x - q.x) < EPS && Math.abs(p.y - q.y) < EPS
       if (
         samePoint(first, { x: PA.x, y: PA.y }) &&
-        samePoint(last, { x: PB.x, y: PB.y })
+        samePoint(last, { x: PB.x, y: PB.y }) &&
+        (!this.hasAmbiguousPinDirections ||
+          pathMatchesPinDirections({
+            path,
+            pin1: { ...PA, _facingDirection: directions[0] },
+            pin2: { ...PB, _facingDirection: directions[1] },
+          }))
       ) {
+        for (const pinIndex of this.inferredPinIndexes) {
+          const direction =
+            pinIndex === 0
+              ? segmentDirection(path[0]!, path[1]!)
+              : segmentDirection(path.at(-1)!, path.at(-2)!)
+          if (direction) this.pins[pinIndex]!._facingDirection = direction
+        }
         this.solvedTracePath = path
         this.solved = true
       }
@@ -439,16 +621,8 @@ export class SchematicTraceSingleLineSolver2 extends BaseSolver {
     if (canGenerateEndpointDetour && (isFirstSegment || isLastSegment)) {
       // A three-point detour replaces an L elbow, so the shortest valid route
       // remains the best choice. A four-point detour preserves the far side of
-      // a U elbow; prefer the candidate that keeps its new internal rails out
-      // of the pin band, then use length to choose between equivalent routes.
-      const compareDetours =
-        path.length === 4
-          ? (a: Point[], b: Point[]) =>
-              this.getPinBandPenalty(a) - this.getPinBandPenalty(b) ||
-              this.pathLength(a) - this.pathLength(b)
-          : (a: Point[], b: Point[]) =>
-              this.pathLength(a) - this.pathLength(b) ||
-              this.getPinBandPenalty(a) - this.getPinBandPenalty(b)
+      // a U elbow. Bundled or net-connected traces preserve the exterior route;
+      // isolated direct traces prefer the shorter route.
       const detours = generateEndpointCollisionDetours({
         path,
         collidingSegmentIndex: segIndex,
@@ -460,7 +634,19 @@ export class SchematicTraceSingleLineSolver2 extends BaseSolver {
           this.visited.add(key)
           return true
         })
-        .sort(compareDetours)
+        .sort((a, b) => {
+          if (path.length === 4 && this.preferExteriorDetours) {
+            return (
+              this.getPinBandPenalty(a) - this.getPinBandPenalty(b) ||
+              this.pathLength(a) - this.pathLength(b)
+            )
+          }
+
+          return (
+            this.pathLength(a) - this.pathLength(b) ||
+            this.getPinBandPenalty(a) - this.getPinBandPenalty(b)
+          )
+        })
 
       for (const detour of detours) {
         const nextCollisionRects = new Set(collisionRects)
@@ -468,6 +654,7 @@ export class SchematicTraceSingleLineSolver2 extends BaseSolver {
         this.queue.push({
           path: detour,
           collisionRects: nextCollisionRects,
+          directions,
         })
       }
       return
@@ -627,7 +814,11 @@ export class SchematicTraceSingleLineSolver2 extends BaseSolver {
       (a, b) => a.length - b.length || a.pinBandPenalty - b.pinBandPenalty,
     )
     for (const st of newStates) {
-      this.queue.push({ path: st.path, collisionRects: st.collisionRects })
+      this.queue.push({
+        path: st.path,
+        collisionRects: st.collisionRects,
+        directions,
+      })
     }
   }
 

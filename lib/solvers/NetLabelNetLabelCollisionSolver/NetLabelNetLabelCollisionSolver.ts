@@ -1,3 +1,4 @@
+import { getAnchoredNetLabelRenderedBounds } from "../InlineNetLabelSolver/getAnchoredNetLabelRenderedBounds"
 import type { GraphicsObject } from "graphics-debug"
 import { ChipObstacleSpatialIndex } from "lib/data-structures/ChipObstacleSpatialIndex"
 import { BaseSolver } from "lib/solvers/BaseSolver/BaseSolver"
@@ -9,6 +10,7 @@ import {
   getDimsForOrientation,
   getRectBounds,
 } from "lib/solvers/NetLabelPlacementSolver/SingleNetLabelPlacementSolver/geometry"
+import { tracePathContainsPoint } from "lib/solvers/RailNetLabelCornerPlacementSolver/geometry"
 import type { SolvedTracePath } from "lib/solvers/SchematicTraceLinesSolver/SchematicTraceLinesSolver"
 import { visualizeInputProblem } from "lib/solvers/SchematicTracePipelineSolver/visualizeInputProblem"
 import type { InputProblem } from "lib/types/InputProblem"
@@ -91,6 +93,14 @@ function sampleAnchorsAlongSegment(
 }
 
 export interface NetLabelNetLabelCollisionSolverParams {
+  /** Move temporary port-only inline labels before moving their neighbors. */
+  preserveNonInlineLabelsAgainstInlineEligibleCollisions?: boolean
+  /** Use the final horizontal tag envelope after inline conversion. */
+  useRenderedLabelBounds?: boolean
+  /** Already placed labels that are obstacles, but must not be moved. */
+  fixedNetLabelPlacements?: NetLabelPlacement[]
+  /** Existing connector identities from AvailableNetOrientationSolver. */
+  netLabelConnectorTraceIds?: ReadonlySet<MspConnectionPairId>
   inputProblem: InputProblem
   traces: SolvedTracePath[]
   netLabelPlacements: NetLabelPlacement[]
@@ -107,7 +117,7 @@ export class NetLabelNetLabelCollisionSolver extends BaseSolver {
   currentLabelToMove: NetLabelPlacement | null = null
   candidateResults: Candidate[] = []
 
-  private chipIndex: ChipObstacleSpatialIndex
+  private chipIndex: ChipObstacleSpatialIndex | undefined
   private traceMap: Record<MspConnectionPairId, SolvedTracePath>
   private skippedCollisionKeys = new Set<string>()
 
@@ -115,7 +125,7 @@ export class NetLabelNetLabelCollisionSolver extends BaseSolver {
   private candidateQueue: Candidate[] = []
   private candidateIndex = 0
 
-  constructor(params: NetLabelNetLabelCollisionSolverParams) {
+  constructor(private params: NetLabelNetLabelCollisionSolverParams) {
     super()
     this.inputProblem = params.inputProblem
     this.traces = params.traces
@@ -123,7 +133,9 @@ export class NetLabelNetLabelCollisionSolver extends BaseSolver {
     this.outputNetLabelPlacements = [...params.netLabelPlacements]
     this.chipIndex =
       params.inputProblem._chipObstacleSpatialIndex ??
-      new ChipObstacleSpatialIndex(params.inputProblem.chips)
+      (params.inputProblem.chips.length > 0
+        ? new ChipObstacleSpatialIndex(params.inputProblem.chips)
+        : undefined)
     this.traceMap = Object.fromEntries(
       params.traces.map((t) => [t.mspPairId, t]),
     ) as Record<MspConnectionPairId, SolvedTracePath>
@@ -136,6 +148,10 @@ export class NetLabelNetLabelCollisionSolver extends BaseSolver {
       inputProblem: this.inputProblem,
       traces: this.traces,
       netLabelPlacements: this.netLabelPlacements,
+      fixedNetLabelPlacements: this.params.fixedNetLabelPlacements,
+      useRenderedLabelBounds: this.params.useRenderedLabelBounds,
+      preserveNonInlineLabelsAgainstInlineEligibleCollisions:
+        this.params.preserveNonInlineLabelsAgainstInlineEligibleCollisions,
     }
   }
 
@@ -144,7 +160,12 @@ export class NetLabelNetLabelCollisionSolver extends BaseSolver {
   }
 
   private labelBounds(label: NetLabelPlacement) {
-    return getRectBounds(label.center, label.width, label.height)
+    if (
+      !this.params.useRenderedLabelBounds ||
+      this.params.fixedNetLabelPlacements?.includes(label)
+    )
+      return getRectBounds(label.center, label.width, label.height)
+    return getAnchoredNetLabelRenderedBounds(label)
   }
 
   /**
@@ -167,15 +188,66 @@ export class NetLabelNetLabelCollisionSolver extends BaseSolver {
     return [labelKey(a), labelKey(b)].sort().join("::")
   }
 
+  private isSingleTerminalInlineEligible(label: NetLabelPlacement) {
+    if (!label.netId) return false
+    return [
+      ...this.inputProblem.netConnections,
+      ...this.inputProblem.directConnections,
+    ].some(
+      (connection) =>
+        connection.allowInlineNetLabel &&
+        connection.pinIds.length === 1 &&
+        connection.netId === label.netId &&
+        label.pinIds.every((pinId) => connection.pinIds.includes(pinId)),
+    )
+  }
+
+  private hasSatisfiedSingleOrientation(label: NetLabelPlacement) {
+    if (!label.netId) return false
+    const orientations =
+      this.inputProblem.availableNetLabelOrientations[label.netId]
+    return orientations?.length === 1 && orientations[0] === label.orientation
+  }
+
+  private isAlignedWithHostTrace(label: NetLabelPlacement) {
+    const orientationAxis = label.orientation.startsWith("x") ? "x" : "y"
+    return label.mspConnectionPairIds.some((mspPairId) => {
+      const trace = this.traceMap[mspPairId]
+      return trace?.tracePath.slice(1).some((end, index) => {
+        const start = trace.tracePath[index]!
+        if (!tracePathContainsPoint([start, end], label.anchorPoint))
+          return false
+        const segmentAxis =
+          Math.abs(start.x - end.x) < SEGMENT_PARALLEL_EPS ? "y" : "x"
+        return segmentAxis === orientationAxis
+      })
+    })
+  }
+
+  private isProtectedAgainstTemporaryInlineCollision(label: NetLabelPlacement) {
+    return (
+      !this.isSingleTerminalInlineEligible(label) &&
+      this.hasSatisfiedSingleOrientation(label) &&
+      this.isAlignedWithHostTrace(label)
+    )
+  }
+
   private findNextCollidingPair():
     | [NetLabelPlacement, NetLabelPlacement]
     | null {
-    const labels = this.outputNetLabelPlacements
-    for (let i = 0; i < labels.length; i++) {
+    const labels = [
+      ...this.outputNetLabelPlacements,
+      ...(this.params.fixedNetLabelPlacements ?? []),
+    ]
+    for (let i = 0; i < this.outputNetLabelPlacements.length; i++) {
       for (let j = i + 1; j < labels.length; j++) {
         const a = labels[i]!
         const b = labels[j]!
-        if (a.globalConnNetId === b.globalConnNetId) continue
+        if (
+          a.globalConnNetId === b.globalConnNetId &&
+          !this.params.fixedNetLabelPlacements?.includes(b)
+        )
+          continue
         if (this.skippedCollisionKeys.has(this.collisionKey(a, b))) continue
         if (boundsOverlap(this.labelBounds(a), this.labelBounds(b)))
           return [a, b]
@@ -224,16 +296,40 @@ export class NetLabelNetLabelCollisionSolver extends BaseSolver {
         center,
         width,
         height,
-        bounds: getRectBounds(center, width, height),
+        bounds: this.params.useRenderedLabelBounds
+          ? getAnchoredNetLabelRenderedBounds({
+              ...label,
+              orientation,
+              anchorPoint: anchor,
+              center,
+              width,
+              height,
+            })
+          : getRectBounds(center, width, height),
         hostPairId,
         hostSegIndex,
         status: null,
       }
     }
 
-    const isPortOnly = label.mspConnectionPairIds.length === 0
+    // A label on an extended connector must keep that attachment point.
+    // Stage replays may omit the optional connector IDs. Infer an extension
+    // only when the anchor has left its original host traces. A junction on
+    // a host trace is still free to move along that host to avoid overlaps.
+    const isOnOriginalHost = label.mspConnectionPairIds.some((id) => {
+      const trace = this.traceMap[id]
+      return trace && tracePathContainsPoint(trace.tracePath, label.anchorPoint)
+    })
+    const isAnchoredOnConnector = this.traces.some(
+      (trace) =>
+        (this.params.netLabelConnectorTraceIds?.has(trace.mspPairId) ||
+          (!isOnOriginalHost &&
+            !label.mspConnectionPairIds.includes(trace.mspPairId))) &&
+        trace.globalConnNetId === label.globalConnNetId &&
+        tracePathContainsPoint(trace.tracePath, label.anchorPoint),
+    )
 
-    if (isPortOnly) {
+    if (label.mspConnectionPairIds.length === 0 || isAnchoredOnConnector) {
       const allOrientations: FacingDirection[] = ["x+", "x-", "y+", "y-"]
       const orderedOrientations = [
         label.orientation,
@@ -277,7 +373,17 @@ export class NetLabelNetLabelCollisionSolver extends BaseSolver {
       }
     }
 
-    return candidates
+    // Rotating an attached power label can turn a rail into a tag. Respect
+    // its allowed orientations; if none clear the collision, try moving the
+    // other label instead. Keep the existing host-trace search unchanged.
+    const allowedOrientations = label.netId
+      ? this.inputProblem.availableNetLabelOrientations[label.netId]
+      : undefined
+    return isAnchoredOnConnector && allowedOrientations?.length
+      ? candidates.filter((candidate) =>
+          allowedOrientations.includes(candidate.orientation),
+        )
+      : candidates
   }
 
   private checkCandidate(
@@ -287,7 +393,7 @@ export class NetLabelNetLabelCollisionSolver extends BaseSolver {
   ): CandidateStatus {
     const { bounds, hostPairId, hostSegIndex } = candidate
 
-    if (this.chipIndex.getChipsInBounds(bounds).length > 0)
+    if ((this.chipIndex?.getChipsInBounds(bounds).length ?? 0) > 0)
       return "chip-collision"
     if (rectIntersectsAnyTextBox(bounds, this.inputProblem))
       return "text-collision"
@@ -300,7 +406,11 @@ export class NetLabelNetLabelCollisionSolver extends BaseSolver {
     }
 
     for (const obstacle of obstacleLabels) {
-      if (obstacle.globalConnNetId === movingLabelNetId) continue
+      if (
+        obstacle.globalConnNetId === movingLabelNetId &&
+        !this.params.fixedNetLabelPlacements?.includes(obstacle)
+      )
+        continue
       if (boundsOverlap(bounds, this.labelBounds(obstacle)))
         return "label-collision"
     }
@@ -313,6 +423,38 @@ export class NetLabelNetLabelCollisionSolver extends BaseSolver {
     this.candidateQueue = this.buildCandidatesForLabel(label)
     this.candidateIndex = 0
     this.candidateResults = []
+  }
+
+  /** Reuse the normal anchor search for a local trace-clearance proposal. */
+  getNearbyValidPlacements(
+    label: NetLabelPlacement,
+    maxDistance: number,
+  ): NetLabelPlacement[] {
+    const distance = (candidate: Candidate) =>
+      Math.hypot(
+        candidate.anchor.x - label.anchorPoint.x,
+        candidate.anchor.y - label.anchorPoint.y,
+      )
+    const obstacles = [
+      ...this.outputNetLabelPlacements.filter((other) => other !== label),
+      ...(this.params.fixedNetLabelPlacements ?? []),
+    ]
+    return this.buildCandidatesForLabel(label)
+      .filter(
+        (candidate) =>
+          distance(candidate) <= maxDistance &&
+          this.checkCandidate(candidate, label.globalConnNetId, obstacles) ===
+            "ok",
+      )
+      .sort((a, b) => distance(a) - distance(b))
+      .map((candidate) => ({
+        ...label,
+        orientation: candidate.orientation,
+        anchorPoint: candidate.anchor,
+        center: candidate.center,
+        width: candidate.width,
+        height: candidate.height,
+      }))
   }
 
   private clearActiveSearch() {
@@ -332,7 +474,27 @@ export class NetLabelNetLabelCollisionSolver extends BaseSolver {
         return
       }
       this.currentCollision = pair
-      this.labelsToTry = [pair[1], pair[0]]
+      this.labelsToTry = [pair[1], pair[0]].filter(
+        (label) => !(this.params.fixedNetLabelPlacements ?? []).includes(label),
+      )
+      if (
+        this.params.preserveNonInlineLabelsAgainstInlineEligibleCollisions &&
+        pair.some((label) => this.isSingleTerminalInlineEligible(label)) &&
+        pair.some((label) =>
+          this.isProtectedAgainstTemporaryInlineCollision(label),
+        )
+      ) {
+        this.labelsToTry = this.labelsToTry.filter(
+          (label) =>
+            this.isSingleTerminalInlineEligible(label) ||
+            !this.isProtectedAgainstTemporaryInlineCollision(label),
+        )
+      }
+      if (this.labelsToTry.length === 0) {
+        this.skippedCollisionKeys.add(this.collisionKey(pair[0], pair[1]))
+        this.clearActiveSearch()
+        return
+      }
       this.beginSearchForLabel(this.labelsToTry.shift()!)
       return
     }
@@ -358,9 +520,10 @@ export class NetLabelNetLabelCollisionSolver extends BaseSolver {
       fixedLabel = labelB
     }
     const obstacleLabels = [
-      ...this.outputNetLabelPlacements.filter(
-        (l) => l !== labelA && l !== labelB,
-      ),
+      ...[
+        ...this.outputNetLabelPlacements,
+        ...(this.params.fixedNetLabelPlacements ?? []),
+      ].filter((l) => l !== labelA && l !== labelB),
       fixedLabel,
     ]
 

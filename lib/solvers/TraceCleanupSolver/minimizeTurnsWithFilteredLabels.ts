@@ -9,6 +9,40 @@ import {
   getVisibleTraceSegmentCount,
   RAIL_ALIGNMENT_EPSILON,
 } from "./sameNetRailAlignment/geometry"
+import { shortenExcessiveLabelPaddingDetour } from "./shortenExcessiveLabelPaddingDetour"
+
+const PATH_LENGTH_EPSILON = 1e-9
+type ObstacleBounds = {
+  minX: number
+  minY: number
+  maxX: number
+  maxY: number
+}
+
+const getPathLength = (path: SolvedTracePath["tracePath"]): number =>
+  path.slice(1).reduce((length, point, pointIndex) => {
+    const previousPoint = path[pointIndex]!
+    return (
+      length +
+      Math.abs(point.x - previousPoint.x) +
+      Math.abs(point.y - previousPoint.y)
+    )
+  }, 0)
+
+const chooseLengthPreservingBoundaryRoute = ({
+  strictPath,
+  boundaryPath,
+}: {
+  strictPath: SolvedTracePath["tracePath"]
+  boundaryPath: SolvedTracePath["tracePath"]
+}) => {
+  const doesNotAddTurns = countTurns(boundaryPath) <= countTurns(strictPath)
+  const preservesLength =
+    Math.abs(getPathLength(boundaryPath) - getPathLength(strictPath)) <=
+    PATH_LENGTH_EPSILON
+
+  return doesNotAddTurns && preservesLength ? boundaryPath : strictPath
+}
 
 /**
  * Minimizes turns with a strict pass that treats every other trace as an
@@ -31,12 +65,16 @@ export const minimizeTurnsWithFilteredLabels = ({
   mergedLabelNetIdMap: Record<string, Set<string>>
   paddingBuffer: number
 }): SolvedTracePath => {
-  const targetTrace = traces.find(
+  const originalTargetTrace = traces.find(
     (t) => t.mspPairId === targetMspConnectionPairId,
   )
-  if (!targetTrace) {
+  if (!originalTargetTrace) {
     throw new Error(`Target trace ${targetMspConnectionPairId} not found`)
   }
+  const targetTrace = shortenExcessiveLabelPaddingDetour({
+    inputProblem,
+    trace: originalTargetTrace,
+  })
 
   const targetPinIds = new Set(targetTrace.pinIds)
   const otherTraces = traces.filter(
@@ -90,22 +128,36 @@ export const minimizeTurnsWithFilteredLabels = ({
     maxY: nl.center.y + nl.height / 2 + paddingBuffer,
   }))
 
-  const strictPath = minimizeTurns({
-    path: originalPath,
-    obstacles: [...staticObstacles, ...getTraceObstacles(otherTraces)],
-    labelBounds,
-    originalPath: originalPath,
-  })
+  const minimizeForObstacles = (obstacles: ObstacleBounds[]) => {
+    const strictPath = minimizeTurns({
+      path: originalPath,
+      obstacles,
+      labelBounds,
+      originalPath,
+    })
+    const boundaryPath = minimizeTurns({
+      path: originalPath,
+      obstacles,
+      labelBounds,
+      originalPath,
+      allowLabelBoundaryExtension: true,
+    })
 
-  const relaxedPath = minimizeTurns({
-    path: originalPath,
-    obstacles: [
-      ...staticObstacles,
-      ...getTraceObstacles(relaxedObstacleTraces),
-    ],
-    labelBounds,
-    originalPath: originalPath,
-  })
+    return chooseLengthPreservingBoundaryRoute({
+      strictPath,
+      boundaryPath,
+    })
+  }
+
+  const strictPath = minimizeForObstacles([
+    ...staticObstacles,
+    ...getTraceObstacles(otherTraces),
+  ])
+
+  const relaxedPath = minimizeForObstacles([
+    ...staticObstacles,
+    ...getTraceObstacles(relaxedObstacleTraces),
+  ])
 
   const sameNetTraces = otherTraces.filter(
     (trace) => trace.globalConnNetId === targetTrace.globalConnNetId,

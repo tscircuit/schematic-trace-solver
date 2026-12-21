@@ -17,17 +17,25 @@ import { colorAvailableNetOrientationLabels } from "./colorAvailableNetOrientati
 import { visualizeInputProblem } from "./visualizeInputProblem"
 import { TraceLabelOverlapAvoidanceSolver } from "../TraceLabelOverlapAvoidanceSolver/TraceLabelOverlapAvoidanceSolver"
 import { correctPinsInsideChips } from "./correctPinsInsideChip"
-import { expandChipsToFitPins } from "./expandChipsToFitPins"
 import { LongDistancePairSolver } from "../LongDistancePairSolver/LongDistancePairSolver"
 import { MergedNetLabelObstacleSolver } from "../TraceLabelOverlapAvoidanceSolver/sub-solvers/LabelMergingSolver/LabelMergingSolver"
 import { TraceCleanupSolver } from "../TraceCleanupSolver/TraceCleanupSolver"
 import { Example28Solver } from "../Example28Solver/Example28Solver"
+import {
+  moveAttachedLabelsToReroutedTrace,
+  moveNetLabelConnectorsToReroutedTraces,
+} from "../Example28Solver/labelMovement"
 import { AvailableNetOrientationSolver } from "../AvailableNetOrientationSolver/AvailableNetOrientationSolver"
 import { RailNetLabelCornerPlacementSolver } from "../RailNetLabelCornerPlacementSolver/RailNetLabelCornerPlacementSolver"
 import { TraceAnchoredNetLabelOverlapSolver } from "../TraceAnchoredNetLabelOverlapSolver/TraceAnchoredNetLabelOverlapSolver"
 import { NetLabelTraceCollisionSolver } from "../NetLabelTraceCollisionSolver/NetLabelTraceCollisionSolver"
 import { NetLabelNetLabelCollisionSolver } from "../NetLabelNetLabelCollisionSolver/NetLabelNetLabelCollisionSolver"
 import { UnroutedTraceRecoverySolver } from "../UnroutedTraceRecoverySolver/UnroutedTraceRecoverySolver"
+import { SameNetJunctionAlignmentSolver } from "../SameNetJunctionAlignmentSolver/SameNetJunctionAlignmentSolver"
+import { TraceElbowTransitionSimplificationSolver } from "../TraceElbowTransitionSimplificationSolver/TraceElbowTransitionSimplificationSolver"
+import { InlineNetLabelSolver } from "../InlineNetLabelSolver/InlineNetLabelSolver"
+import { NetLabelToTraceSolver } from "../NetLabelToTraceSolver/NetLabelToTraceSolver"
+import { findPerpendicularPathCrossings } from "../TraceCleanupSolver/sub-solver/findIntersectionsWithObstacles"
 
 type PipelineStep<T extends new (...args: any[]) => BaseSolver> = {
   solverName: string
@@ -67,6 +75,10 @@ interface Options {
 }
 
 export class SchematicTracePipelineSolver extends BaseSolver {
+  getSolverName(): string {
+    return "SchematicTracePipelineSolver"
+  }
+
   mspConnectionPairSolver?: MspConnectionPairSolver
   // guidelinesSolver?: GuidelinesSolver
   schematicTraceLinesSolver?: SchematicTraceLinesSolver
@@ -82,10 +94,19 @@ export class SchematicTracePipelineSolver extends BaseSolver {
   postLabelTraceOverlapShiftSolver?: TraceOverlapShiftSolver
   railNetLabelCornerPlacementSolver?: RailNetLabelCornerPlacementSolver
   traceAnchoredNetLabelOverlapSolver?: TraceAnchoredNetLabelOverlapSolver
+  finalTraceAnchoredNetLabelOverlapSolver?: TraceAnchoredNetLabelOverlapSolver
   preAlignmentNetLabelTraceCollisionSolver?: NetLabelTraceCollisionSolver
   netLabelTraceCollisionSolver?: NetLabelTraceCollisionSolver
   traceCleanupSolver2?: TraceCleanupSolver
   netLabelNetLabelCollisionSolver?: NetLabelNetLabelCollisionSolver
+  finalRailNetLabelCornerPlacementSolver?: RailNetLabelCornerPlacementSolver
+  traceElbowTransitionSimplificationSolver?: TraceElbowTransitionSimplificationSolver
+  preAlignmentTraceElbowTransitionSimplificationSolver?: TraceElbowTransitionSimplificationSolver
+  finalTraceElbowTransitionSimplificationSolver?: TraceElbowTransitionSimplificationSolver
+  sameNetJunctionAlignmentSolver?: SameNetJunctionAlignmentSolver
+  inlineDirectTraceRecoverySolver?: NetLabelToTraceSolver
+  inlineNetLabelSolver?: InlineNetLabelSolver
+  netLabelToTraceSolver?: NetLabelToTraceSolver
 
   startTimeOfPhase: Record<string, number>
   endTimeOfPhase: Record<string, number>
@@ -140,6 +161,8 @@ export class SchematicTracePipelineSolver extends BaseSolver {
             instance.mspConnectionPairSolver!.mspConnectionPairs,
           alreadySolvedTraces:
             instance.schematicTraceLinesSolver!.solvedTracePaths,
+          failedConnectionPairs:
+            instance.schematicTraceLinesSolver!.failedConnectionPairs,
         },
       ],
       {
@@ -219,10 +242,83 @@ export class SchematicTracePipelineSolver extends BaseSolver {
         ]
       },
     ),
+    definePipelineStep(
+      "traceElbowTransitionSimplificationSolver",
+      TraceElbowTransitionSimplificationSolver,
+      (instance) => {
+        const overlapAvoidanceOutput =
+          instance.traceLabelOverlapAvoidanceSolver!.getOutput()
+        return [
+          {
+            inputProblem: instance.inputProblem,
+            traces: overlapAvoidanceOutput.traces,
+            completedReroutes: overlapAvoidanceOutput.completedReroutes,
+            netLabelPlacements:
+              instance.traceLabelOverlapAvoidanceSolver!.netLabelPlacements,
+            paddingBuffer: 0.1,
+          },
+        ]
+      },
+    ),
     definePipelineStep("traceCleanupSolver", TraceCleanupSolver, (instance) => {
       const prevSolverOutput =
-        instance.traceLabelOverlapAvoidanceSolver!.getOutput()
+        instance.traceElbowTransitionSimplificationSolver!.getOutput()
       const traces = prevSolverOutput.traces
+      const overlapShiftSolver = instance.traceOverlapShiftSolver!
+      const inlineLabelNetIds = new Set(
+        [
+          ...instance.inputProblem.directConnections,
+          ...instance.inputProblem.netConnections,
+        ]
+          .filter((connection) => connection.allowInlineNetLabel)
+          .map((connection) => connection.netId),
+      )
+      // An overlap shift can separate collinear inline-label traces by creating
+      // a new perpendicular crossing. Limit the extra untangle work to those
+      // newly introduced crossings so established routes remain stable.
+      const traceIdsInNewCrossingsAfterOverlapShift = new Set<string>()
+      for (
+        let traceIndex = 0;
+        traceIndex < overlapShiftSolver.inputTracePaths.length;
+        traceIndex++
+      ) {
+        const inputTrace = overlapShiftSolver.inputTracePaths[traceIndex]!
+        const shiftedTrace =
+          overlapShiftSolver.correctedTraceMap[inputTrace.mspPairId]!
+        for (
+          let otherTraceIndex = traceIndex + 1;
+          otherTraceIndex < overlapShiftSolver.inputTracePaths.length;
+          otherTraceIndex++
+        ) {
+          const otherInputTrace =
+            overlapShiftSolver.inputTracePaths[otherTraceIndex]!
+          if (inputTrace.globalConnNetId === otherInputTrace.globalConnNetId) {
+            continue
+          }
+          if (
+            !inlineLabelNetIds.has(inputTrace.userNetId ?? "") &&
+            !inlineLabelNetIds.has(otherInputTrace.userNetId ?? "")
+          ) {
+            continue
+          }
+          const otherShiftedTrace =
+            overlapShiftSolver.correctedTraceMap[otherInputTrace.mspPairId]!
+          const crossingCountBeforeShift = findPerpendicularPathCrossings(
+            inputTrace.tracePath,
+            otherInputTrace.tracePath,
+          ).length
+          const crossingCountAfterShift = findPerpendicularPathCrossings(
+            shiftedTrace.tracePath,
+            otherShiftedTrace.tracePath,
+          ).length
+          if (crossingCountAfterShift > crossingCountBeforeShift) {
+            traceIdsInNewCrossingsAfterOverlapShift.add(inputTrace.mspPairId)
+            traceIdsInNewCrossingsAfterOverlapShift.add(
+              otherInputTrace.mspPairId,
+            )
+          }
+        }
+      }
 
       const labelMergingOutput =
         instance.traceLabelOverlapAvoidanceSolver!.labelMergingSolver!.getOutput()
@@ -234,6 +330,7 @@ export class SchematicTracePipelineSolver extends BaseSolver {
           allLabelPlacements: labelMergingOutput.netLabelPlacements,
           mergedLabelNetIdMap: labelMergingOutput.mergedLabelNetIdMap,
           paddingBuffer: 0.1,
+          eligibleTraceIds: traceIdsInNewCrossingsAfterOverlapShift,
         },
       ]
     }),
@@ -290,11 +387,7 @@ export class SchematicTracePipelineSolver extends BaseSolver {
           inputTracePaths: instance.availableNetOrientationSolver!.traces,
           globalConnMap: instance.mspConnectionPairSolver!.globalConnMap,
           traceIdsToShift: new Set(
-            instance
-              .availableNetOrientationSolver!.traces.filter((trace) =>
-                trace.mspPairId.startsWith("available-net-orientation-"),
-              )
-              .map((trace) => trace.mspPairId),
+            instance.availableNetOrientationSolver!.netLabelConnectorTraceIds,
           ),
         },
       ],
@@ -311,6 +404,8 @@ export class SchematicTracePipelineSolver extends BaseSolver {
             ),
             netLabelPlacements:
               instance.availableNetOrientationSolver!.outputNetLabelPlacements,
+            netLabelConnectorTraceIds:
+              instance.availableNetOrientationSolver!.netLabelConnectorTraceIds,
           },
         ]
       },
@@ -321,9 +416,10 @@ export class SchematicTracePipelineSolver extends BaseSolver {
       (instance) => [
         {
           inputProblem: instance.inputProblem,
-          traces: Object.values(
-            instance.postLabelTraceOverlapShiftSolver!.correctedTraceMap,
-          ),
+          netLabelConnectorTraceIds:
+            instance.availableNetOrientationSolver!.netLabelConnectorTraceIds,
+          traces:
+            instance.railNetLabelCornerPlacementSolver!.getOutput().traces,
           netLabelPlacements:
             instance.railNetLabelCornerPlacementSolver!
               .outputNetLabelPlacements,
@@ -336,9 +432,8 @@ export class SchematicTracePipelineSolver extends BaseSolver {
       (instance) => [
         {
           inputProblem: instance.inputProblem,
-          traces: Object.values(
-            instance.postLabelTraceOverlapShiftSolver!.correctedTraceMap,
-          ),
+          traces:
+            instance.railNetLabelCornerPlacementSolver!.getOutput().traces,
           netLabelPlacements:
             instance.traceAnchoredNetLabelOverlapSolver!
               .outputNetLabelPlacements,
@@ -346,11 +441,29 @@ export class SchematicTracePipelineSolver extends BaseSolver {
       ],
     ),
     definePipelineStep(
+      "preAlignmentTraceElbowTransitionSimplificationSolver",
+      TraceElbowTransitionSimplificationSolver,
+      (instance) => {
+        const collisionOutput =
+          instance.preAlignmentNetLabelTraceCollisionSolver!.getOutput()
+        return [
+          {
+            inputProblem: instance.inputProblem,
+            traces: collisionOutput.traces,
+            completedReroutes: collisionOutput.completedReroutes,
+            netLabelPlacements: collisionOutput.netLabelPlacements,
+            paddingBuffer: 0.1,
+            allowShorterPaths: true,
+          },
+        ]
+      },
+    ),
+    definePipelineStep(
       "traceCleanupSolver2",
       TraceCleanupSolver,
       (instance) => {
         const collisionOutput =
-          instance.preAlignmentNetLabelTraceCollisionSolver!.getOutput()
+          instance.preAlignmentTraceElbowTransitionSimplificationSolver!.getOutput()
         const labelMergingOutput =
           instance.traceLabelOverlapAvoidanceSolver!.labelMergingSolver!.getOutput()
 
@@ -361,12 +474,17 @@ export class SchematicTracePipelineSolver extends BaseSolver {
             allLabelPlacements: collisionOutput.netLabelPlacements,
             mergedLabelNetIdMap: labelMergingOutput.mergedLabelNetIdMap,
             paddingBuffer: 0.1,
-            operations: ["aligning_same_net_rails"],
+            operations: [
+              "rerouting_generated_net_label_connector_crossings",
+              "aligning_same_net_rails",
+            ],
             eligibleTraceIds: new Set(
               instance
                 .traceCleanupSolver!.getOutput()
                 .traces.map((trace) => trace.mspPairId),
             ),
+            netLabelConnectorTraceIds:
+              instance.availableNetOrientationSolver!.netLabelConnectorTraceIds,
           },
         ]
       },
@@ -375,30 +493,191 @@ export class SchematicTracePipelineSolver extends BaseSolver {
       "netLabelTraceCollisionSolver",
       NetLabelTraceCollisionSolver,
       (instance) => {
-        const previousCollisionOutput =
+        const previousOutput =
           instance.preAlignmentNetLabelTraceCollisionSolver!.getOutput()
+        const alignmentOutput = instance.traceCleanupSolver2!.getOutput()
+        const connectorMovement = moveNetLabelConnectorsToReroutedTraces({
+          originalTraces: previousOutput.traces,
+          reroutedTraces: alignmentOutput.traces,
+          netLabelPlacements: previousOutput.netLabelPlacements,
+        })
+        const previousTraceMap = new Map(
+          previousOutput.traces.map((trace) => [trace.mspPairId, trace]),
+        )
+        let netLabelPlacements = connectorMovement.netLabelPlacements
+
+        for (const trace of connectorMovement.traces) {
+          const previousTrace = previousTraceMap.get(trace.mspPairId)
+          if (!previousTrace || previousTrace.tracePath === trace.tracePath) {
+            continue
+          }
+
+          const currentLabels = netLabelPlacements
+          const movedLabels = moveAttachedLabelsToReroutedTrace({
+            trace: previousTrace,
+            originalTracePath: previousTrace.tracePath,
+            reroutedTracePath: trace.tracePath,
+            netLabelPlacements: currentLabels,
+          })
+          netLabelPlacements = movedLabels.map((movedLabel, labelIndex) => {
+            const label = currentLabels[labelIndex]!
+            return label.orientation === "y+" || label.orientation === "y-"
+              ? movedLabel
+              : label
+          })
+        }
 
         return [
           {
             inputProblem: instance.inputProblem,
-            traces: instance.traceCleanupSolver2!.getOutput().traces,
-            netLabelPlacements: previousCollisionOutput.netLabelPlacements,
+            traces: connectorMovement.traces,
+            netLabelPlacements,
           },
         ]
       },
     ),
     definePipelineStep(
-      "netLabelNetLabelCollisionSolver",
-      NetLabelNetLabelCollisionSolver,
+      "finalTraceElbowTransitionSimplificationSolver",
+      TraceElbowTransitionSimplificationSolver,
+      (instance) => {
+        const collisionOutput =
+          instance.netLabelTraceCollisionSolver!.getOutput()
+        // Earlier simplification passes may have reshaped a reroute. Their
+        // output carries each reroute's current geometry.
+        const completedReroutes = [
+          ...instance.traceElbowTransitionSimplificationSolver!.getOutput()
+            .completedReroutes,
+          ...instance.preAlignmentTraceElbowTransitionSimplificationSolver!.getOutput()
+            .completedReroutes,
+          ...collisionOutput.completedReroutes,
+        ]
+        return [
+          {
+            inputProblem: instance.inputProblem,
+            traces: collisionOutput.traces,
+            completedReroutes,
+            netLabelPlacements: collisionOutput.netLabelPlacements,
+            paddingBuffer: 0.1,
+            allowShorterPaths: true,
+          },
+        ]
+      },
+    ),
+    // Late routing can move a label's corner, bring a trace through it, or
+    // expose a direct corner attachment for a generated label connector.
+    definePipelineStep(
+      "finalRailNetLabelCornerPlacementSolver",
+      RailNetLabelCornerPlacementSolver,
       (instance) => [
         {
           inputProblem: instance.inputProblem,
-          traces: instance.netLabelTraceCollisionSolver!.getOutput().traces,
-          netLabelPlacements:
-            instance.netLabelTraceCollisionSolver!.getOutput()
-              .netLabelPlacements,
+          ...instance.finalTraceElbowTransitionSimplificationSolver!.getOutput(),
+          originalTraces:
+            instance.railNetLabelCornerPlacementSolver!.getOutput().traces,
+          netLabelConnectorTraceIds:
+            instance.availableNetOrientationSolver!.netLabelConnectorTraceIds,
+          onlyOverlappingLabels: true,
         },
       ],
+    ),
+    definePipelineStep(
+      "netLabelNetLabelCollisionSolver",
+      NetLabelNetLabelCollisionSolver,
+      (instance) => {
+        const placementOutput =
+          instance.finalRailNetLabelCornerPlacementSolver!.getOutput()
+        return [
+          {
+            inputProblem: instance.inputProblem,
+            traces: placementOutput.traces,
+            netLabelPlacements: placementOutput.netLabelPlacements,
+            preserveNonInlineLabelsAgainstInlineEligibleCollisions: true,
+          },
+        ]
+      },
+    ),
+    // Rail cleanup can move a trace onto an anchored label's edge. Move the
+    // label along its host before final alignment, keeping the routed traces.
+    definePipelineStep(
+      "finalTraceAnchoredNetLabelOverlapSolver",
+      TraceAnchoredNetLabelOverlapSolver,
+      (instance) => [
+        {
+          inputProblem: instance.inputProblem,
+          netLabelConnectorTraceIds:
+            instance.availableNetOrientationSolver!.netLabelConnectorTraceIds,
+          traces: instance.netLabelNetLabelCollisionSolver!.traces,
+          netLabelPlacements:
+            instance.netLabelNetLabelCollisionSolver!.getOutput()
+              .netLabelPlacements,
+          overlapMode: "traces",
+        },
+      ],
+    ),
+    definePipelineStep(
+      "sameNetJunctionAlignmentSolver",
+      SameNetJunctionAlignmentSolver,
+      (instance) => {
+        const collisionOutput =
+          instance.finalTraceAnchoredNetLabelOverlapSolver!.getOutput()
+        return [
+          {
+            inputProblem: instance.inputProblem,
+            traces: instance.netLabelNetLabelCollisionSolver!.traces,
+            netLabelPlacements: collisionOutput.netLabelPlacements,
+            netLabelConnectorTraceIds:
+              instance.availableNetOrientationSolver!.netLabelConnectorTraceIds,
+          },
+        ]
+      },
+    ),
+    definePipelineStep(
+      "inlineDirectTraceRecoverySolver",
+      NetLabelToTraceSolver,
+      (instance) => [
+        {
+          inputProblem: instance.inputProblem,
+          ...instance.sameNetJunctionAlignmentSolver!.getOutput(),
+          inlineNetLabelPlacements: [] as [],
+          netLabelConnectorTraceIds:
+            instance.availableNetOrientationSolver!.netLabelConnectorTraceIds,
+        },
+        { onlyInlineConnections: true },
+      ],
+    ),
+    definePipelineStep(
+      "inlineNetLabelSolver",
+      InlineNetLabelSolver,
+      (instance) => {
+        const recoveredOutput =
+          instance.inlineDirectTraceRecoverySolver!.getOutput()
+        return [
+          {
+            inputProblem: instance.inputProblem,
+            traces: recoveredOutput.traces,
+            netLabelPlacements: recoveredOutput.netLabelPlacements,
+            completedReroutes:
+              instance.finalTraceElbowTransitionSimplificationSolver!.getOutput()
+                .completedReroutes,
+            resolveTraceCollisions: true,
+            netLabelConnectorTraceIds:
+              instance.availableNetOrientationSolver!.netLabelConnectorTraceIds,
+          },
+        ]
+      },
+    ),
+    definePipelineStep(
+      "netLabelToTraceSolver",
+      NetLabelToTraceSolver,
+      (instance) => {
+        const inlineOutput = instance.inlineNetLabelSolver!.getOutput()
+        return [
+          {
+            inputProblem: instance.inputProblem,
+            ...inlineOutput,
+          },
+        ]
+      },
     ),
   ]
 
@@ -428,9 +707,8 @@ export class SchematicTracePipelineSolver extends BaseSolver {
       _hideRatsNet: this.hideRatsNet,
     })
 
-    // First, expand chips so existing pin coordinates sit on or within their edges without shrinking.
-    expandChipsToFitPins(cloned)
-    // Then, for any remaining pins that are still inside due to mixed extremes, snap them to the nearest edge.
+    // Caller-supplied obstacle bounds are authoritative. External terminals do
+    // not enlarge them; interior terminals still project to the obstacle edge.
     correctPinsInsideChips(cloned)
 
     return cloned

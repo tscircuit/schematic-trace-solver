@@ -1,5 +1,20 @@
 # Schematic Trace Solver
 
+## Installation
+
+Releases are published to GitHub Packages and served publicly through jscdn:
+
+```sh
+bun add https://jscdn.tscircuit.com/@tscircuit/schematic-trace-solver/latest.tgz
+```
+
+Pin the resolved release version in your dependency URL for reproducible installs.
+The release contains bundled JavaScript and TypeScript declarations in `dist`;
+Git checkouts, test fixtures, examples, and development dependencies are excluded.
+
+Run `bun run test:package` to build and validate the actual tarball in an isolated
+consumer before publishing.
+
 Solve for the correct positions and routing for schematic traces and net labels. For use inside [@tscircuit/core](https://github.com/tscircuit/core)
 
 [Online Playground](https://schematic-trace-solver.vercel.app) ・ [tscircuit](https://github.com/tscircuit/tscircuit) ・ [@tscircuit/core](https://github.com/tscircuit/core)
@@ -11,7 +26,13 @@ Solve for the correct positions and routing for schematic traces and net labels.
 The Schematic Trace Solver is a pipeline that figures out how to route schematic traces
 and place net labels for a given schematic layout.
 
-Chips are defined by their center point, width, and height and pins.
+Chips are defined by their center point, width, height, and pins. The rectangle
+is the authoritative routing obstacle in schematic world millimeters (+X right,
++Y up). External terminals do not enlarge it. Terminals inside the rectangle
+still project to its edge, following their supplied facing direction when present.
+Callers that previously relied on automatic pin-inclusive sizing must supply that
+obstacle explicitly. Core supplies custom-symbol obstacles covering the drawn
+body and external terminals to keep labels clear of visible pin stems.
 
 You then pass in direct connections and net connections. Direct connections are
 explicit pin-to-pin connections. When there's a direct connection between two
@@ -34,6 +55,36 @@ shifting parallel traces orthogonally by a small amount.
 Finally, the `NetLabelPlacementSolver` places net labels for each net connection. Often
 this requires drawing small traces to adapt to the `availableFacingDirections` of the net connection.
 If there is crowding at the pin, we look for an available spot along the trace connected to the pin.
+
+### Inline net labels
+
+A point-to-point signal trace can be labeled _inline_: the net name is drawn
+parallel to the wire (above a horizontal trace, to the left of a vertical one)
+instead of as an anchored label hanging off the end of it. This keeps the visual
+line between the two pins intact.
+
+Inline labels are opt-in per direct connection - set `allowInlineNetLabel: true`
+on the `directConnection`. The caller (usually [@tscircuit/core](https://github.com/tscircuit/core))
+decides which connections deserve one; the solver only honors the request when
+the connection actually got routed, since there is nothing to run parallel to
+otherwise.
+
+The `InlineNetLabelSolver` exposes `inlineNetLabelPlacements`. A net that
+receives an inline label has its anchored `NetLabelPlacement` removed from
+`getOutput().netLabelPlacements`, so a net is never labeled twice.
+`NetLabelToTraceSolver` then replaces pairs of port-only fallback labels with
+real traces whenever the router finds a clear path. Its `getOutput()` is the
+pipeline's final output.
+
+```tsx
+directConnections: [
+  {
+    pinIds: ["U1.1", "D1.1"],
+    netId: "USER_LED_ANODE",
+    allowInlineNetLabel: true,
+  },
+]
+```
 
 ## Usage
 

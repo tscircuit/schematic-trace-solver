@@ -8,6 +8,7 @@ import { detectTraceLabelOverlap } from "../../detectTraceLabelOverlap"
 import { SingleOverlapSolver } from "../SingleOverlapSolver/SingleOverlapSolver"
 import { doesTraceStartOrEndInLabel } from "./doesTraceStartOrEndInLabel"
 import { visualizeDecomposition } from "./visualizeDecomposition"
+import type { CompletedTraceReroute } from "lib/solvers/TraceElbowTransitionSimplificationSolver/types"
 
 type Overlap = ReturnType<typeof detectTraceLabelOverlap>[0]
 
@@ -35,12 +36,14 @@ export class OverlapAvoidanceStepSolver extends BaseSolver {
   allTraces: SolvedTracePath[]
   tracesToAvoidOverlapping: SolvedTracePath[]
   modifiedTraces: SolvedTracePath[] = []
+  completedReroutes: CompletedTraceReroute[] = []
 
   private readonly PADDING_BUFFER = 0.1
   private detourCounts: Map<string, number> = new Map()
 
   public override activeSubSolver: SingleOverlapSolver | null = null
   private overlapQueue: Overlap[] = []
+  private activeOverlap: Overlap | null = null
   private recentlyFailed: Set<string> = new Set()
 
   private currentlyProcessingOverlap: Overlap | null = null
@@ -66,6 +69,17 @@ export class OverlapAvoidanceStepSolver extends BaseSolver {
       if (this.activeSubSolver.solved) {
         const solvedPath = this.activeSubSolver.solvedTracePath
         if (solvedPath) {
+          this.completedReroutes.push({
+            initialTrace: {
+              ...this.activeSubSolver.initialTrace,
+              tracePath: this.activeSubSolver.initialTrace.tracePath.map(
+                (point) => ({ ...point }),
+              ),
+            },
+            reroutedTracePath: solvedPath.map((point) => ({ ...point })),
+            label: this.activeSubSolver.label,
+            detourCount: this.activeSubSolver.detourCount,
+          })
           const traceIndex = this.allTraces.findIndex(
             (t) => t.mspPairId === this.activeSubSolver!.initialTrace.mspPairId,
           )
@@ -75,11 +89,13 @@ export class OverlapAvoidanceStepSolver extends BaseSolver {
           }
         }
         this.activeSubSolver = null
+        this.activeOverlap = null
         this.recentlyFailed.clear()
       } else if (this.activeSubSolver.failed) {
-        const overlapId = `${this.activeSubSolver.initialTrace.mspPairId}-${this.activeSubSolver.label.globalConnNetId}`
+        const overlapId = `${this.activeOverlap!.trace.mspPairId}-${this.activeOverlap!.label.globalConnNetId}`
         this.recentlyFailed.add(overlapId)
         this.activeSubSolver = null
+        this.activeOverlap = null
       } else {
       }
       return
@@ -147,6 +163,7 @@ export class OverlapAvoidanceStepSolver extends BaseSolver {
             detourCount + 1,
           )
 
+          this.activeOverlap = nextOverlap
           this.activeSubSolver = new SingleOverlapSolver({
             trace: traceToFix,
             label: actualOverlapLabel,
@@ -154,6 +171,7 @@ export class OverlapAvoidanceStepSolver extends BaseSolver {
             paddingBuffer: this.PADDING_BUFFER,
             detourCount: detourCount,
             tracesToAvoidOverlapping: this.tracesToAvoidOverlapping,
+            netLabelPlacements: this.initialNetLabelPlacements,
           })
         } else {
           const overlapId = `${traceToFix.mspPairId}-${labelToAvoid.globalConnNetId}`
@@ -190,6 +208,7 @@ export class OverlapAvoidanceStepSolver extends BaseSolver {
             actualOverlapLabel.globalConnNetId,
             detourCount + 1,
           )
+          this.activeOverlap = nextOverlap
           this.activeSubSolver = new SingleOverlapSolver({
             trace: traceToFix,
             label: actualOverlapLabel,
@@ -197,6 +216,7 @@ export class OverlapAvoidanceStepSolver extends BaseSolver {
             paddingBuffer: this.PADDING_BUFFER,
             detourCount: detourCount,
             tracesToAvoidOverlapping: this.tracesToAvoidOverlapping,
+            netLabelPlacements: this.initialNetLabelPlacements,
           })
         } else {
           const overlapId = `${traceToFix.mspPairId}-${labelToAvoid.globalConnNetId}`
@@ -210,6 +230,7 @@ export class OverlapAvoidanceStepSolver extends BaseSolver {
       const detourCount =
         this.detourCounts.get(labelToAvoid.globalConnNetId) ?? 0
       this.detourCounts.set(labelToAvoid.globalConnNetId, detourCount + 1)
+      this.activeOverlap = nextOverlap
       this.activeSubSolver = new SingleOverlapSolver({
         trace: traceToFix,
         label: labelToAvoid,
@@ -217,6 +238,7 @@ export class OverlapAvoidanceStepSolver extends BaseSolver {
         paddingBuffer: this.PADDING_BUFFER,
         detourCount: detourCount,
         tracesToAvoidOverlapping: this.tracesToAvoidOverlapping,
+        netLabelPlacements: this.initialNetLabelPlacements,
       })
     }
   }
