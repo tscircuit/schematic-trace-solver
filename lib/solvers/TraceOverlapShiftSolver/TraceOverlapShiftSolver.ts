@@ -109,202 +109,300 @@ export class TraceOverlapShiftSolver extends BaseSolver {
     const EPS = 2e-3
 
     const netIds = Object.keys(this.traceNetIslands)
-    // Compare each pair of different nets
-    for (let i = 0; i < netIds.length; i++) {
-      for (let j = i + 1; j < netIds.length; j++) {
-        const netA = netIds[i]!
-        const netB = netIds[j]!
-        const pathsA = this.traceNetIslands[netA] || []
-        const pathsB = this.traceNetIslands[netB] || []
+    if (netIds.length < 2) return null
 
-        // Collect overlaps for this pair
-        const overlapsA: Array<{
-          solvedTracePathIndex: number
-          traceSegmentIndex: number
-        }> = []
-        const overlapsB: Array<{
-          solvedTracePathIndex: number
-          traceSegmentIndex: number
-        }> = []
-        const pointContacts: Array<{
-          pathAIndex: number
-          segmentAIndex: number
-          pathBIndex: number
-          segmentBIndex: number
-          combinedLength: number
-        }> = []
+    interface AxisSegment {
+      netIndex: number
+      mspPairId: MspConnectionPairId
+      coord: number
+      minRange: number
+      maxRange: number
+      isTerminal: boolean
+      isZeroLength: boolean
+    }
 
-        // Track to avoid duplicates
-        const seenA = new Set<string>()
-        const seenB = new Set<string>()
+    const vertSegs: AxisSegment[] = []
+    const horzSegs: AxisSegment[] = []
 
-        const getRangeOverlap1D = (
-          a1: number,
-          a2: number,
-          b1: number,
-          b2: number,
-        ) => {
-          const minA = Math.min(a1, a2)
-          const maxA = Math.max(a1, a2)
-          const minB = Math.min(b1, b2)
-          const maxB = Math.max(b1, b2)
-          return Math.min(maxA, maxB) - Math.max(minA, minB)
-        }
-
-        const recordCollinearInteraction = ({
-          pathAIndex,
-          segmentAIndex,
-          pathBIndex,
-          segmentBIndex,
-          rangeOverlap,
-        }: {
-          pathAIndex: number
-          segmentAIndex: number
-          pathBIndex: number
-          segmentBIndex: number
-          rangeOverlap: number
-        }) => {
-          if (rangeOverlap > EPS) {
-            const keyA = `${pathAIndex}:${segmentAIndex}`
-            const keyB = `${pathBIndex}:${segmentBIndex}`
-            if (!seenA.has(keyA)) {
-              overlapsA.push({
-                solvedTracePathIndex: pathAIndex,
-                traceSegmentIndex: segmentAIndex,
-              })
-              seenA.add(keyA)
-            }
-            if (!seenB.has(keyB)) {
-              overlapsB.push({
-                solvedTracePathIndex: pathBIndex,
-                traceSegmentIndex: segmentBIndex,
-              })
-              seenB.add(keyB)
-            }
-            return
+    for (let netIndex = 0; netIndex < netIds.length; netIndex++) {
+      const paths = this.traceNetIslands[netIds[netIndex]!] || []
+      for (let pa = 0; pa < paths.length; pa++) {
+        const path = paths[pa]!
+        const pts = path.tracePath
+        const lastSegIdx = pts.length - 2
+        for (let sa = 0; sa <= lastSegIdx; sa++) {
+          const p1 = pts[sa]!
+          const p2 = pts[sa + 1]!
+          const isVert = Math.abs(p1.x - p2.x) < EPS
+          const isHorz = Math.abs(p1.y - p2.y) < EPS
+          if (!isVert && !isHorz) continue
+          const isTerminal = sa === 0 || sa === lastSegIdx
+          const isZeroLength = isVert && isHorz
+          if (isVert) {
+            vertSegs.push({
+              netIndex,
+              mspPairId: path.mspPairId,
+              coord: p1.x,
+              minRange: p1.y < p2.y ? p1.y : p2.y,
+              maxRange: p1.y > p2.y ? p1.y : p2.y,
+              isTerminal,
+              isZeroLength,
+            })
           }
-          if (rangeOverlap < -EPS) return
+          if (isHorz) {
+            horzSegs.push({
+              netIndex,
+              mspPairId: path.mspPairId,
+              coord: p1.y,
+              minRange: p1.x < p2.x ? p1.x : p2.x,
+              maxRange: p1.x > p2.x ? p1.x : p2.x,
+              isTerminal,
+              isZeroLength,
+            })
+          }
+        }
+      }
+    }
 
-          const pathA = pathsA[pathAIndex]!.tracePath
-          const pathB = pathsB[pathBIndex]!.tracePath
-          const segmentAStart = pathA[segmentAIndex]!
-          const segmentAEnd = pathA[segmentAIndex + 1]!
-          const segmentBStart = pathB[segmentBIndex]!
-          const segmentBEnd = pathB[segmentBIndex + 1]!
-          const hasTerminalSegment =
-            segmentAIndex === 0 ||
-            segmentAIndex === pathA.length - 2 ||
-            segmentBIndex === 0 ||
-            segmentBIndex === pathB.length - 2
-          if (hasTerminalSegment) return
+    // Sweep collinear segments within EPS to find the lexicographically
+    // smallest (netIndexA, netIndexB) pair with any qualifying interaction.
+    let bestI = Infinity
+    let bestJ = Infinity
+    const traceIdsToShift = this.traceIdsToShift
 
-          pointContacts.push({
-            pathAIndex,
-            segmentAIndex,
-            pathBIndex,
-            segmentBIndex,
-            combinedLength:
-              Math.abs(segmentAStart.x - segmentAEnd.x) +
-              Math.abs(segmentAStart.y - segmentAEnd.y) +
-              Math.abs(segmentBStart.x - segmentBEnd.x) +
-              Math.abs(segmentBStart.y - segmentBEnd.y),
+    const scanAxisSegments = (
+      segs: AxisSegment[],
+      skipZeroLengthPairs: boolean,
+    ) => {
+      if (segs.length < 2) return
+      segs.sort((a, b) => a.coord - b.coord)
+      for (let p = 0; p < segs.length; p++) {
+        const a = segs[p]!
+        for (let q = p + 1; q < segs.length; q++) {
+          const b = segs[q]!
+          if (b.coord - a.coord >= EPS) break
+          if (a.netIndex === b.netIndex) continue
+          if (skipZeroLengthPairs && a.isZeroLength && b.isZeroLength) continue
+
+          const low = a.netIndex < b.netIndex ? a.netIndex : b.netIndex
+          const high = a.netIndex < b.netIndex ? b.netIndex : a.netIndex
+          if (low > bestI || (low === bestI && high >= bestJ)) continue
+
+          if (
+            traceIdsToShift &&
+            !traceIdsToShift.has(a.mspPairId) &&
+            !traceIdsToShift.has(b.mspPairId)
+          ) {
+            continue
+          }
+
+          const rangeOverlap =
+            Math.min(a.maxRange, b.maxRange) - Math.max(a.minRange, b.minRange)
+          if (rangeOverlap < -EPS) continue
+          if (rangeOverlap <= EPS && (a.isTerminal || b.isTerminal)) continue
+
+          bestI = low
+          bestJ = high
+        }
+      }
+    }
+
+    scanAxisSegments(vertSegs, false)
+    scanAxisSegments(horzSegs, true)
+
+    if (bestI === Infinity) return null
+
+    const netA = netIds[bestI]!
+    const netB = netIds[bestJ]!
+    const pathsA = this.traceNetIslands[netA] || []
+    const pathsB = this.traceNetIslands[netB] || []
+
+    // Collect overlaps for the winning pair in exact deterministic order
+    const overlapsA: Array<{
+      solvedTracePathIndex: number
+      traceSegmentIndex: number
+    }> = []
+    const overlapsB: Array<{
+      solvedTracePathIndex: number
+      traceSegmentIndex: number
+    }> = []
+    const pointContacts: Array<{
+      pathAIndex: number
+      segmentAIndex: number
+      pathBIndex: number
+      segmentBIndex: number
+      combinedLength: number
+    }> = []
+
+    // Track to avoid duplicates
+    const seenA = new Set<string>()
+    const seenB = new Set<string>()
+
+    const getRangeOverlap1D = (
+      a1: number,
+      a2: number,
+      b1: number,
+      b2: number,
+    ) => {
+      const minA = Math.min(a1, a2)
+      const maxA = Math.max(a1, a2)
+      const minB = Math.min(b1, b2)
+      const maxB = Math.max(b1, b2)
+      return Math.min(maxA, maxB) - Math.max(minA, minB)
+    }
+
+    const recordCollinearInteraction = ({
+      pathAIndex,
+      segmentAIndex,
+      pathBIndex,
+      segmentBIndex,
+      rangeOverlap,
+    }: {
+      pathAIndex: number
+      segmentAIndex: number
+      pathBIndex: number
+      segmentBIndex: number
+      rangeOverlap: number
+    }) => {
+      if (rangeOverlap > EPS) {
+        const keyA = `${pathAIndex}:${segmentAIndex}`
+        const keyB = `${pathBIndex}:${segmentBIndex}`
+        if (!seenA.has(keyA)) {
+          overlapsA.push({
+            solvedTracePathIndex: pathAIndex,
+            traceSegmentIndex: segmentAIndex,
           })
+          seenA.add(keyA)
         }
+        if (!seenB.has(keyB)) {
+          overlapsB.push({
+            solvedTracePathIndex: pathBIndex,
+            traceSegmentIndex: segmentBIndex,
+          })
+          seenB.add(keyB)
+        }
+        return
+      }
+      if (rangeOverlap < -EPS) return
 
-        for (let pa = 0; pa < pathsA.length; pa++) {
-          const pathA = pathsA[pa]!
-          const ptsA = pathA.tracePath
-          for (let sa = 0; sa < ptsA.length - 1; sa++) {
-            const a1 = ptsA[sa]!
-            const a2 = ptsA[sa + 1]!
-            const aVert = Math.abs(a1.x - a2.x) < EPS
-            const aHorz = Math.abs(a1.y - a2.y) < EPS
-            if (!aVert && !aHorz) continue
+      const pathA = pathsA[pathAIndex]!.tracePath
+      const pathB = pathsB[pathBIndex]!.tracePath
+      const segmentAStart = pathA[segmentAIndex]!
+      const segmentAEnd = pathA[segmentAIndex + 1]!
+      const segmentBStart = pathB[segmentBIndex]!
+      const segmentBEnd = pathB[segmentBIndex + 1]!
+      const hasTerminalSegment =
+        segmentAIndex === 0 ||
+        segmentAIndex === pathA.length - 2 ||
+        segmentBIndex === 0 ||
+        segmentBIndex === pathB.length - 2
+      if (hasTerminalSegment) return
 
-            for (let pb = 0; pb < pathsB.length; pb++) {
-              const pathB = pathsB[pb]!
-              if (
-                this.traceIdsToShift &&
-                !this.traceIdsToShift.has(pathA.mspPairId) &&
-                !this.traceIdsToShift.has(pathB.mspPairId)
-              ) {
-                continue
+      pointContacts.push({
+        pathAIndex,
+        segmentAIndex,
+        pathBIndex,
+        segmentBIndex,
+        combinedLength:
+          Math.abs(segmentAStart.x - segmentAEnd.x) +
+          Math.abs(segmentAStart.y - segmentAEnd.y) +
+          Math.abs(segmentBStart.x - segmentBEnd.x) +
+          Math.abs(segmentBStart.y - segmentBEnd.y),
+      })
+    }
+
+    for (let pa = 0; pa < pathsA.length; pa++) {
+      const pathA = pathsA[pa]!
+      const ptsA = pathA.tracePath
+      for (let sa = 0; sa < ptsA.length - 1; sa++) {
+        const a1 = ptsA[sa]!
+        const a2 = ptsA[sa + 1]!
+        const aVert = Math.abs(a1.x - a2.x) < EPS
+        const aHorz = Math.abs(a1.y - a2.y) < EPS
+        if (!aVert && !aHorz) continue
+
+        for (let pb = 0; pb < pathsB.length; pb++) {
+          const pathB = pathsB[pb]!
+          if (
+            this.traceIdsToShift &&
+            !this.traceIdsToShift.has(pathA.mspPairId) &&
+            !this.traceIdsToShift.has(pathB.mspPairId)
+          ) {
+            continue
+          }
+          const ptsB = pathB.tracePath
+          for (let sb = 0; sb < ptsB.length - 1; sb++) {
+            const b1 = ptsB[sb]!
+            const b2 = ptsB[sb + 1]!
+            const bVert = Math.abs(b1.x - b2.x) < EPS
+            const bHorz = Math.abs(b1.y - b2.y) < EPS
+            if (!bVert && !bHorz) continue
+
+            // Only consider collinear, parallel interactions.
+            if (aVert && bVert) {
+              if (Math.abs(a1.x - b1.x) < EPS) {
+                recordCollinearInteraction({
+                  pathAIndex: pa,
+                  segmentAIndex: sa,
+                  pathBIndex: pb,
+                  segmentBIndex: sb,
+                  rangeOverlap: getRangeOverlap1D(a1.y, a2.y, b1.y, b2.y),
+                })
               }
-              const ptsB = pathB.tracePath
-              for (let sb = 0; sb < ptsB.length - 1; sb++) {
-                const b1 = ptsB[sb]!
-                const b2 = ptsB[sb + 1]!
-                const bVert = Math.abs(b1.x - b2.x) < EPS
-                const bHorz = Math.abs(b1.y - b2.y) < EPS
-                if (!bVert && !bHorz) continue
-
-                // Only consider collinear, parallel interactions.
-                if (aVert && bVert) {
-                  if (Math.abs(a1.x - b1.x) < EPS) {
-                    recordCollinearInteraction({
-                      pathAIndex: pa,
-                      segmentAIndex: sa,
-                      pathBIndex: pb,
-                      segmentBIndex: sb,
-                      rangeOverlap: getRangeOverlap1D(a1.y, a2.y, b1.y, b2.y),
-                    })
-                  }
-                } else if (aHorz && bHorz) {
-                  if (Math.abs(a1.y - b1.y) < EPS) {
-                    recordCollinearInteraction({
-                      pathAIndex: pa,
-                      segmentAIndex: sa,
-                      pathBIndex: pb,
-                      segmentBIndex: sb,
-                      rangeOverlap: getRangeOverlap1D(a1.x, a2.x, b1.x, b2.x),
-                    })
-                  }
-                }
+            } else if (aHorz && bHorz) {
+              if (Math.abs(a1.y - b1.y) < EPS) {
+                recordCollinearInteraction({
+                  pathAIndex: pa,
+                  segmentAIndex: sa,
+                  pathBIndex: pb,
+                  segmentBIndex: sb,
+                  rangeOverlap: getRangeOverlap1D(a1.x, a2.x, b1.x, b2.x),
+                })
               }
             }
           }
         }
+      }
+    }
 
-        if (overlapsA.length > 0 && overlapsB.length > 0) {
-          return {
-            interactionKind: "overlap",
-            overlappingTraceSegments: [
-              { connNetId: netA, pathsWithOverlap: overlapsA },
-              { connNetId: netB, pathsWithOverlap: overlapsB },
-            ],
-          }
-        }
+    if (overlapsA.length > 0 && overlapsB.length > 0) {
+      return {
+        interactionKind: "overlap",
+        overlappingTraceSegments: [
+          { connNetId: netA, pathsWithOverlap: overlapsA },
+          { connNetId: netB, pathsWithOverlap: overlapsB },
+        ],
+      }
+    }
 
-        // An elbow can touch on both axes. Separating the longest internal
-        // rail changes one coordinate and avoids moving both sides of it.
-        const bestPointContact = pointContacts.sort(
-          (a, b) => b.combinedLength - a.combinedLength,
-        )[0]
-        if (bestPointContact) {
-          return {
-            interactionKind: "point_contact",
-            overlappingTraceSegments: [
+    // An elbow can touch on both axes. Separating the longest internal
+    // rail changes one coordinate and avoids moving both sides of it.
+    const bestPointContact = pointContacts.sort(
+      (a, b) => b.combinedLength - a.combinedLength,
+    )[0]
+    if (bestPointContact) {
+      return {
+        interactionKind: "point_contact",
+        overlappingTraceSegments: [
+          {
+            connNetId: netA,
+            pathsWithOverlap: [
               {
-                connNetId: netA,
-                pathsWithOverlap: [
-                  {
-                    solvedTracePathIndex: bestPointContact.pathAIndex,
-                    traceSegmentIndex: bestPointContact.segmentAIndex,
-                  },
-                ],
-              },
-              {
-                connNetId: netB,
-                pathsWithOverlap: [
-                  {
-                    solvedTracePathIndex: bestPointContact.pathBIndex,
-                    traceSegmentIndex: bestPointContact.segmentBIndex,
-                  },
-                ],
+                solvedTracePathIndex: bestPointContact.pathAIndex,
+                traceSegmentIndex: bestPointContact.segmentAIndex,
               },
             ],
-          }
-        }
+          },
+          {
+            connNetId: netB,
+            pathsWithOverlap: [
+              {
+                solvedTracePathIndex: bestPointContact.pathBIndex,
+                traceSegmentIndex: bestPointContact.segmentBIndex,
+              },
+            ],
+          },
+        ],
       }
     }
 

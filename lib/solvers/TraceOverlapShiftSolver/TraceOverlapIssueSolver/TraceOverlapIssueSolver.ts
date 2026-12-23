@@ -148,12 +148,44 @@ export class TraceOverlapIssueSolver extends BaseSolver {
       }
     }
 
+    const movedTraceIds = new Set(Object.keys(this.correctedTraceMap))
+    const unmovedTraces: Array<{
+      trace: SolvedTracePath
+      minX: number
+      minY: number
+      maxX: number
+      maxY: number
+    }> = []
+    const getTraceBounds = (trace: SolvedTracePath) => {
+      let minX = Infinity
+      let minY = Infinity
+      let maxX = -Infinity
+      let maxY = -Infinity
+      for (const pt of trace.tracePath) {
+        if (pt.x < minX) minX = pt.x
+        if (pt.x > maxX) maxX = pt.x
+        if (pt.y < minY) minY = pt.y
+        if (pt.y > maxY) maxY = pt.y
+      }
+      return { trace, minX, minY, maxX, maxY }
+    }
+    for (const island of Object.values(this.traceNetIslands)) {
+      for (const trace of island) {
+        if (!movedTraceIds.has(trace.mspPairId)) {
+          unmovedTraces.push(getTraceBounds(trace))
+        }
+      }
+    }
+
     const candidates = offsetCandidates.map((offsets) => {
       const correctedTraceMap = this.applyOffsets(offsets)
       return {
         correctedTraceMap,
-        intersectionCount:
-          this.countDifferentNetIntersections(correctedTraceMap),
+        intersectionCount: this.countMovedDifferentNetIntersections(
+          correctedTraceMap,
+          unmovedTraces,
+          getTraceBounds,
+        ),
         totalDisplacement: offsets.reduce(
           (total, offset) => total + Math.abs(offset),
           0,
@@ -278,46 +310,77 @@ export class TraceOverlapIssueSolver extends BaseSolver {
     return correctedTraceMap
   }
 
-  private countDifferentNetIntersections(
+  // Pairs of unmoved traces contribute the same constant intersection count
+  // to every offset candidate, so ranking only needs intersections involving
+  // at least one trace in correctedTraceMap.
+  private countMovedDifferentNetIntersections(
     correctedTraceMap: Record<MspConnectionPairId, SolvedTracePath>,
+    unmovedTraces: Array<{
+      trace: SolvedTracePath
+      minX: number
+      minY: number
+      maxX: number
+      maxY: number
+    }>,
+    getTraceBounds: (trace: SolvedTracePath) => {
+      trace: SolvedTracePath
+      minX: number
+      minY: number
+      maxX: number
+      maxY: number
+    },
   ) {
-    const traces = Object.values(this.traceNetIslands).flatMap((island) =>
-      island.map((trace) => correctedTraceMap[trace.mspPairId] ?? trace),
-    )
+    const movedTraces = Object.values(correctedTraceMap).map(getTraceBounds)
     let intersectionCount = 0
 
-    for (let traceIndex = 0; traceIndex < traces.length; traceIndex++) {
-      const trace = traces[traceIndex]!
-      for (
-        let otherTraceIndex = traceIndex + 1;
-        otherTraceIndex < traces.length;
-        otherTraceIndex++
+    const countPairIntersections = (
+      a: {
+        trace: SolvedTracePath
+        minX: number
+        minY: number
+        maxX: number
+        maxY: number
+      },
+      b: {
+        trace: SolvedTracePath
+        minX: number
+        minY: number
+        maxX: number
+        maxY: number
+      },
+    ) => {
+      if (a.trace.globalConnNetId === b.trace.globalConnNetId) return 0
+      if (
+        a.maxX < b.minX - EPS ||
+        b.maxX < a.minX - EPS ||
+        a.maxY < b.minY - EPS ||
+        b.maxY < a.minY - EPS
       ) {
-        const otherTrace = traces[otherTraceIndex]!
-        if (trace.globalConnNetId === otherTrace.globalConnNetId) continue
+        return 0
+      }
 
-        for (
-          let segmentIndex = 0;
-          segmentIndex < trace.tracePath.length - 1;
-          segmentIndex++
-        ) {
-          for (
-            let otherSegmentIndex = 0;
-            otherSegmentIndex < otherTrace.tracePath.length - 1;
-            otherSegmentIndex++
-          ) {
-            if (
-              doSegmentsIntersect(
-                trace.tracePath[segmentIndex]!,
-                trace.tracePath[segmentIndex + 1]!,
-                otherTrace.tracePath[otherSegmentIndex]!,
-                otherTrace.tracePath[otherSegmentIndex + 1]!,
-              )
-            ) {
-              intersectionCount++
-            }
+      let count = 0
+      const ptsA = a.trace.tracePath
+      const ptsB = b.trace.tracePath
+      for (let sa = 0; sa < ptsA.length - 1; sa++) {
+        const a1 = ptsA[sa]!
+        const a2 = ptsA[sa + 1]!
+        for (let sb = 0; sb < ptsB.length - 1; sb++) {
+          if (doSegmentsIntersect(a1, a2, ptsB[sb]!, ptsB[sb + 1]!)) {
+            count++
           }
         }
+      }
+      return count
+    }
+
+    for (let i = 0; i < movedTraces.length; i++) {
+      const movedA = movedTraces[i]!
+      for (let j = i + 1; j < movedTraces.length; j++) {
+        intersectionCount += countPairIntersections(movedA, movedTraces[j]!)
+      }
+      for (let u = 0; u < unmovedTraces.length; u++) {
+        intersectionCount += countPairIntersections(movedA, unmovedTraces[u]!)
       }
     }
 
