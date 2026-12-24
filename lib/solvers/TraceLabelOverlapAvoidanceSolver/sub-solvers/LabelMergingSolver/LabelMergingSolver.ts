@@ -22,10 +22,7 @@ interface LabelMergingSolverOutput {
 }
 
 type PipelineStep =
-  | "filtering_labels"
-  | "grouping_labels"
-  | "merging_groups"
-  | "finalizing"
+  "filtering_labels" | "grouping_labels" | "merging_groups" | "finalizing"
 
 /**
  * Merges multiple net labels into a single, larger label if they are on the

@@ -61,10 +61,7 @@ export interface UntangleTraceSubsolverInput {
  * Represents the different visualization modes for the UntangleTraceSubsolver.
  */
 type VisualizationMode =
-  | "l_shapes"
-  | "intersection_points"
-  | "tight_rectangle"
-  | "candidates"
+  "l_shapes" | "intersection_points" | "tight_rectangle" | "candidates"
 
 /**
  * The UntangleTraceSubsolver is designed to resolve complex overlaps and improve the routing of traces,

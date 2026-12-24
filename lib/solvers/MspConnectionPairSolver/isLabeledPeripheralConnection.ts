@@ -5,8 +5,7 @@ import { getPinDirection } from "../SchematicTraceLinesSolver/SchematicTraceSing
 type PinWithChipId = InputPin & { chipId: string }
 
 export type LabeledConnectionRouteReason =
-  | "single-pin-peripheral"
-  | "overlapping-fallback-labels"
+  "single-pin-peripheral" | "overlapping-fallback-labels"
 
 export const getLabeledConnectionRouteReason = ({
   inputProblem,
