@@ -6,8 +6,7 @@ import { segmentIntersectsRect } from "lib/solvers/SchematicTraceLinesSolver/Sch
 
 type LabelIdentity = { globalConnNetId: string; pinIds: string[] }
 type TraceIdentity =
-  | { kind: "routed"; id: string }
-  | { kind: "terminal"; label: LabelIdentity }
+  { kind: "routed"; id: string } | { kind: "terminal"; label: LabelIdentity }
 
 export type OutputLabelCollision =
   | { kind: "label-label"; labels: [LabelIdentity, LabelIdentity] }
