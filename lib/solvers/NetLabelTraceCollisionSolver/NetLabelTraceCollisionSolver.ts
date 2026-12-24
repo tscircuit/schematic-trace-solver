@@ -126,6 +126,53 @@ function buildMergedObstacleLabel(
   }
 }
 
+/**
+ * Expands a merged obstacle label box across any chips whose interior overlaps
+ * the box. Touching only at an anchor boundary (e.g. the label's host chip) has
+ * zero interior overlap and is excluded.
+ */
+function buildExpandedObstacleBoundsWithOverlappingChips(
+  obstacleLabel: NetLabelPlacement,
+  chips: InputProblem["chips"],
+): { minX: number; minY: number; maxX: number; maxY: number } | null {
+  const OVERLAP_EPS = 0.01
+  const initialBounds = getRectBounds(
+    obstacleLabel.center,
+    obstacleLabel.width,
+    obstacleLabel.height,
+  )
+  let { minX, minY, maxX, maxY } = initialBounds
+  let expanded = false
+  const included = new Set<string>()
+  let changed = true
+
+  while (changed) {
+    changed = false
+    for (const chip of chips) {
+      if (included.has(chip.chipId)) continue
+      const cMinX = chip.center.x - chip.width / 2
+      const cMaxX = chip.center.x + chip.width / 2
+      const cMinY = chip.center.y - chip.height / 2
+      const cMaxY = chip.center.y + chip.height / 2
+      const overlapX = Math.min(maxX, cMaxX) - Math.max(minX, cMinX)
+      const overlapY = Math.min(maxY, cMaxY) - Math.max(minY, cMinY)
+      if (overlapX > OVERLAP_EPS && overlapY > OVERLAP_EPS) {
+        included.add(chip.chipId)
+        minX = Math.min(minX, cMinX)
+        minY = Math.min(minY, cMinY)
+        maxX = Math.max(maxX, cMaxX)
+        maxY = Math.max(maxY, cMaxY)
+        expanded = true
+        changed = true
+      }
+    }
+  }
+
+  if (!expanded) return null
+
+  return { minX, minY, maxX, maxY }
+}
+
 interface TraceLabelOverlap {
   trace: SolvedTracePath
   label: NetLabelPlacement
@@ -165,6 +212,7 @@ export interface NetLabelTraceCollisionSolverParams {
 
 const PADDING_BUFFER = 0.1
 const MAX_DETOUR_ATTEMPTS = 3
+const EXPANDED_PADDING_STEPS = [0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5]
 
 export class NetLabelTraceCollisionSolver extends BaseSolver {
   inputProblem: InputProblem
@@ -178,6 +226,10 @@ export class NetLabelTraceCollisionSolver extends BaseSolver {
   override activeSubSolver: SingleOverlapSolver | null = null
   private recentlyFailed = new Set<string>()
   private detourCounts = new Map<string, number>()
+  private fallbackPaddingAttempt = new Map<string, number>()
+  private expandedDetourCounts = new Map<string, number>()
+  private expandedReroutedTraces = new Set<string>()
+  private activeSubSolverUsedChipExpansion = false
 
   private currentOverlap: {
     trace: SolvedTracePath
@@ -230,18 +282,69 @@ export class NetLabelTraceCollisionSolver extends BaseSolver {
               ...this.outputTraces[idx],
               tracePath: solvedPath,
             }
+            if (this.activeSubSolverUsedChipExpansion) {
+              this.expandedReroutedTraces.add(this.outputTraces[idx]!.mspPairId)
+            }
             this.reanchorLabelsOnMovedTrace(this.outputTraces[idx]!, oldPath)
           }
         }
         this.activeSubSolver = null
+        this.activeSubSolverUsedChipExpansion = false
         this.currentOverlap = null
       } else if (this.activeSubSolver.failed) {
         const key = this.getOverlapKey(
           this.activeSubSolver.initialTrace,
           this.activeSubSolver.label,
         )
+        const expandedBounds = buildExpandedObstacleBoundsWithOverlappingChips(
+          this.activeSubSolver.label,
+          this.inputProblem.chips,
+        )
+        if (this.currentOverlap && expandedBounds) {
+          const expandedAttempt = this.expandedDetourCounts.get(key) ?? 0
+          if (expandedAttempt < EXPANDED_PADDING_STEPS.length) {
+            this.expandedDetourCounts.set(key, expandedAttempt + 1)
+            this.activeSubSolverUsedChipExpansion = true
+            this.activeSubSolver = new SingleOverlapSolver({
+              trace: this.activeSubSolver.initialTrace,
+              label: this.activeSubSolver.label,
+              detourObstacleBounds: expandedBounds,
+              problem: this.inputProblem,
+              paddingBuffer: EXPANDED_PADDING_STEPS[expandedAttempt]!,
+              detourCount: 0,
+              tracesToAvoidOverlapping: this.outputTraces,
+              netLabelPlacements: this.outputNetLabelPlacements,
+            })
+            return
+          }
+        } else if (
+          this.currentOverlap &&
+          this.expandedReroutedTraces.has(
+            this.activeSubSolver.initialTrace.mspPairId,
+          )
+        ) {
+          // A trace displaced by chip-expanded avoidance may cross a secondary
+          // label whose default padding coincides with an existing grid trace;
+          // retry wider linear paddings before giving up on that secondary hit.
+          const padAttempt = this.fallbackPaddingAttempt.get(key) ?? 0
+          if (padAttempt + 1 < MAX_DETOUR_ATTEMPTS) {
+            this.fallbackPaddingAttempt.set(key, padAttempt + 1)
+            this.activeSubSolverUsedChipExpansion = false
+            this.activeSubSolver = new SingleOverlapSolver({
+              trace: this.activeSubSolver.initialTrace,
+              label: this.activeSubSolver.label,
+              problem: this.inputProblem,
+              paddingBuffer: PADDING_BUFFER * (padAttempt + 2),
+              detourCount: 0,
+              tracesToAvoidOverlapping: this.outputTraces,
+              netLabelPlacements: this.outputNetLabelPlacements,
+            })
+            return
+          }
+        }
         this.recentlyFailed.add(key)
         this.activeSubSolver = null
+        this.activeSubSolverUsedChipExpansion = false
         this.currentOverlap = null
       }
       return

@@ -16,6 +16,12 @@ import { doesPathCoincideWithTraces } from "lib/utils/doesPathCoincideWithTraces
 interface SingleOverlapSolverInput {
   trace: SolvedTracePath
   label: NetLabelPlacement
+  detourObstacleBounds?: {
+    minX: number
+    maxX: number
+    minY: number
+    maxY: number
+  }
   problem: InputProblem
   paddingBuffer: number
   detourCount: number
@@ -24,6 +30,36 @@ interface SingleOverlapSolverInput {
 }
 
 const PATH_LENGTH_EPSILON = 1e-9
+const SELF_INTERSECT_EPS = 1e-6
+
+/** Returns true if any two non-adjacent orthogonal segments intersect. */
+function hasSelfIntersection(points: Point[]): boolean {
+  for (let i = 0; i < points.length - 1; i++) {
+    const a1 = points[i]!
+    const a2 = points[i + 1]!
+    const aMinX = Math.min(a1.x, a2.x)
+    const aMaxX = Math.max(a1.x, a2.x)
+    const aMinY = Math.min(a1.y, a2.y)
+    const aMaxY = Math.max(a1.y, a2.y)
+    for (let j = i + 2; j < points.length - 1; j++) {
+      const b1 = points[j]!
+      const b2 = points[j + 1]!
+      const bMinX = Math.min(b1.x, b2.x)
+      const bMaxX = Math.max(b1.x, b2.x)
+      const bMinY = Math.min(b1.y, b2.y)
+      const bMaxY = Math.max(b1.y, b2.y)
+      if (
+        aMaxX >= bMinX - SELF_INTERSECT_EPS &&
+        aMinX <= bMaxX + SELF_INTERSECT_EPS &&
+        aMaxY >= bMinY - SELF_INTERSECT_EPS &&
+        aMinY <= bMaxY + SELF_INTERSECT_EPS
+      ) {
+        return true
+      }
+    }
+  }
+  return false
+}
 
 const getPathLength = (points: Point[]) => {
   let length = 0
@@ -48,8 +84,10 @@ export class SingleOverlapSolver extends BaseSolver {
   obstacles: ReturnType<typeof getObstacleRects>
   label: NetLabelPlacement
   tracesToAvoidOverlapping: SolvedTracePath[]
+  sameNetTraces: SolvedTracePath[]
   netLabelPlacements: NetLabelPlacement[]
   detourCount: number
+  usedExpandedDetourBounds: boolean
 
   constructor(solverInput: SingleOverlapSolverInput) {
     super()
@@ -57,9 +95,15 @@ export class SingleOverlapSolver extends BaseSolver {
     this.problem = solverInput.problem
     this.label = solverInput.label
     this.detourCount = solverInput.detourCount
+    this.usedExpandedDetourBounds = Boolean(solverInput.detourObstacleBounds)
     this.tracesToAvoidOverlapping = (
       solverInput.tracesToAvoidOverlapping ?? []
     ).filter((t) => t.globalConnNetId !== solverInput.trace.globalConnNetId)
+    this.sameNetTraces = (solverInput.tracesToAvoidOverlapping ?? []).filter(
+      (t) =>
+        t.globalConnNetId === solverInput.trace.globalConnNetId &&
+        t.mspPairId !== solverInput.trace.mspPairId,
+    )
     this.netLabelPlacements = solverInput.netLabelPlacements ?? [
       solverInput.label,
     ]
@@ -147,9 +191,30 @@ export class SingleOverlapSolver extends BaseSolver {
       netLabels: this.netLabelPlacements,
     })
 
+    const introducesSameNetCycle =
+      this.usedExpandedDetourBounds &&
+      (hasSelfIntersection(simplifiedPath) ||
+        this.sameNetTraces.reduce(
+          (sum, trace) =>
+            sum +
+            findPerpendicularPathCrossings(simplifiedPath, trace.tracePath, {
+              includeTerminalSegments: true,
+            }).length,
+          0,
+        ) >
+          this.sameNetTraces.reduce(
+            (sum, trace) =>
+              sum +
+              findPerpendicularPathCrossings(initialPath, trace.tracePath, {
+                includeTerminalSegments: true,
+              }).length,
+            0,
+          ))
+
     if (
       !stillOverlapsLabel &&
       candidateLabelOverlaps.length <= initialLabelOverlaps.length &&
+      !introducesSameNetCycle &&
       !isPathCollidingWithObstacles(simplifiedPath, this.obstacles) &&
       !doesPathCoincideWithTraces(simplifiedPath, this.tracesToAvoidOverlapping)
     ) {
