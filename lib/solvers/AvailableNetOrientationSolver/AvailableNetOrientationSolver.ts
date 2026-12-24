@@ -638,7 +638,22 @@ export class AvailableNetOrientationSolver extends BaseSolver {
     }
 
     // Wire crossings are allowed when no alternative placement is clear.
-    // Preserve the required orientation instead of leaving an invalid label.
+    // Preserve the required orientation instead of leaving an invalid label
+    // stuck overlapping a chip or another net label.
+    const currentBounds = getRectBounds(label.center, label.width, label.height)
+    const currentLabelHasHardCollision =
+      this.chipObstacleSpatialIndex.getChipsInBounds(currentBounds).length >
+        0 || this.intersectsAnyOtherNetLabel(currentBounds, labelIndex, label)
+    if (currentLabelHasHardCollision) {
+      const crossingShiftedCandidate = this.findValidShiftedCandidate(
+        label,
+        orientations[0]!,
+        labelIndex,
+        { stopOnTraceCollision: false },
+      )
+      if (crossingShiftedCandidate) return crossingShiftedCandidate
+    }
+
     if (crossingAlignedCandidate) crossingAlignedCandidate.selected = true
     return crossingAlignedCandidate
   }
@@ -1071,6 +1086,7 @@ export class AvailableNetOrientationSolver extends BaseSolver {
     label: NetLabelPlacement,
     orientation: FacingDirection,
     labelIndex: number,
+    options: { stopOnTraceCollision?: boolean } = {},
   ) {
     const direction = dir(orientation)
     const initialBaseAnchor = this.getSearchStartAnchor(label, orientation)
@@ -1101,6 +1117,7 @@ export class AvailableNetOrientationSolver extends BaseSolver {
         baseAnchor,
         maxSearchDistance,
         outwardDistance,
+        stopOnTraceCollision: options.stopOnTraceCollision,
       })
 
       if (candidate) return candidate
@@ -2356,10 +2373,24 @@ export class AvailableNetOrientationSolver extends BaseSolver {
     labelIndex: number,
     otherLabelIndex: number,
   ) {
-    return (
+    if (!this.queuedLabelIndices.includes(otherLabelIndex)) return false
+    if (
       this.crowdedPortOnlyLabelIndices.has(labelIndex) &&
-      this.crowdedPortOnlyLabelIndices.has(otherLabelIndex) &&
-      this.queuedLabelIndices.includes(otherLabelIndex)
+      this.crowdedPortOnlyLabelIndices.has(otherLabelIndex)
+    ) {
+      return true
+    }
+
+    const label = this.outputNetLabelPlacements[labelIndex]
+    const otherLabel = this.outputNetLabelPlacements[otherLabelIndex]
+    if (!label || !otherLabel) return false
+
+    const otherOrientations = this.getAvailableOrientations(otherLabel)
+    return (
+      otherOrientations.length > 0 &&
+      !otherOrientations.includes(otherLabel.orientation) &&
+      Math.abs(label.anchorPoint.x - otherLabel.anchorPoint.x) <= EPS &&
+      Math.abs(label.anchorPoint.y - otherLabel.anchorPoint.y) <= EPS
     )
   }
 
