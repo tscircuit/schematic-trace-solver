@@ -19,6 +19,7 @@ import type {
   InputProblem,
 } from "lib/types/InputProblem"
 import { dir, type FacingDirection } from "lib/utils/dir"
+import { doesPathCoincideWithTraces } from "lib/utils/doesPathCoincideWithTraces"
 import { getNetLabelWidthForConnection } from "lib/utils/getNetLabelWidthForConnection"
 import {
   getTextBoxBounds,
@@ -599,7 +600,34 @@ export class AvailableNetOrientationSolver extends BaseSolver {
       orientations[0]!,
       labelIndex,
     )
-    if (shiftedCandidate) return shiftedCandidate
+    if (shiftedCandidate) {
+      const shiftedConnectorTrace = this.getCandidateConnectorTrace(
+        label,
+        shiftedCandidate,
+        labelIndex,
+      )
+      if (
+        isYOrientation(label.orientation) ===
+          isYOrientation(orientations[0]!) &&
+        tracePathCrossesAnyTrace(
+          shiftedConnectorTrace,
+          this.traceMap,
+          label.globalConnNetId,
+        )
+      ) {
+        const hostBranchCandidate = this.findValidHostBranchCandidate({
+          label,
+          labelIndex,
+          orientation: orientations[0]!,
+          maxConnectorLength: getPathLength(shiftedConnectorTrace),
+        })
+        if (hostBranchCandidate) {
+          shiftedCandidate.selected = false
+          return hostBranchCandidate
+        }
+      }
+      return shiftedCandidate
+    }
 
     const lateralCandidate = this.findValidLateralShiftedCandidate(
       label,
@@ -1107,6 +1135,151 @@ export class AvailableNetOrientationSolver extends BaseSolver {
     }
 
     return null
+  }
+
+  /**
+   * When shifting from the original anchor would send a connector across
+   * another net, search perpendicular branches off parallel segments of the
+   * label's own host trace for a shorter, non-crossing placement.
+   */
+  private findValidHostBranchCandidate(params: {
+    label: NetLabelPlacement
+    labelIndex: number
+    orientation: FacingDirection
+    maxConnectorLength: number
+  }): EvaluatedCandidate | null {
+    const { label, labelIndex, orientation, maxConnectorLength } = params
+    if (label.mspConnectionPairIds.length === 0) return null
+
+    const hostTraces = label.mspConnectionPairIds
+      .map((traceId) => this.traceMap[traceId])
+      .filter((trace): trace is SolvedTracePath => Boolean(trace))
+    if (hostTraces.length === 0) return null
+
+    const isVertical = isYOrientation(orientation)
+    const orientDir = dir(orientation)
+    const { width, height } = this.createCandidate(
+      label,
+      label.anchorPoint,
+      orientation,
+    )
+    const minBranchDistance =
+      (isVertical ? width : height) / 2 + LABEL_TRACE_CLEARANCE
+    const maxBranchDistance = Math.min(
+      this.maxSearchDistance,
+      maxConnectorLength - EPS,
+    )
+    if (minBranchDistance > maxBranchDistance + EPS) return null
+
+    const otherNetTraces = this.traces.filter(
+      (trace) => trace.globalConnNetId !== label.globalConnNetId,
+    )
+
+    const sourcePoints: Point[] = []
+    const seenSources = new Set<string>()
+    const addSource = (point: Point) => {
+      const key = `${Math.round(point.x * 1e4)},${Math.round(point.y * 1e4)}`
+      if (seenSources.has(key)) return
+      seenSources.add(key)
+      sourcePoints.push(point)
+    }
+
+    for (const trace of hostTraces) {
+      for (let i = 0; i < trace.tracePath.length - 1; i++) {
+        const start = trace.tracePath[i]!
+        const end = trace.tracePath[i + 1]!
+        const isParallel = isVertical
+          ? Math.abs(start.x - end.x) <= EPS && Math.abs(start.y - end.y) > EPS
+          : Math.abs(start.y - end.y) <= EPS && Math.abs(start.x - end.x) > EPS
+        if (!isParallel) continue
+
+        const segLen = isVertical
+          ? Math.abs(end.y - start.y)
+          : Math.abs(end.x - start.x)
+        const steps = Math.max(1, Math.ceil(segLen / LABEL_SEARCH_STEP))
+        for (let step = 0; step <= steps; step++) {
+          const t = step / steps
+          addSource(
+            isVertical
+              ? { x: start.x, y: start.y + (end.y - start.y) * t }
+              : { x: start.x + (end.x - start.x) * t, y: start.y },
+          )
+        }
+      }
+    }
+
+    if (sourcePoints.length === 0) return null
+
+    // Prefer branching near the orientation-aligned end of the host segment.
+    sourcePoints.sort(
+      (a, b) =>
+        b.x * orientDir.x +
+        b.y * orientDir.y -
+        (a.x * orientDir.x + a.y * orientDir.y),
+    )
+
+    let bestCandidate: EvaluatedCandidate | null = null
+    let bestLength = maxConnectorLength
+
+    for (
+      let branchDistance = minBranchDistance;
+      branchDistance <= maxBranchDistance + EPS;
+      branchDistance += LABEL_SEARCH_STEP
+    ) {
+      if (bestCandidate && branchDistance >= bestLength - EPS) break
+
+      for (const source of sourcePoints) {
+        for (const sideSign of [-1, 1]) {
+          const anchorPoint = isVertical
+            ? { x: source.x + sideSign * branchDistance, y: source.y }
+            : { x: source.x, y: source.y + sideSign * branchDistance }
+          const candidate = this.createCandidate(
+            label,
+            anchorPoint,
+            orientation,
+            source,
+          )
+          const result = this.evaluateCandidate(
+            candidate,
+            label,
+            labelIndex,
+            "lateral-shift",
+            branchDistance,
+            0,
+          )
+          this.recordCandidateResult(result)
+          if (result.status !== "valid") continue
+
+          const connectorTrace = this.getCandidateConnectorTrace(
+            label,
+            result,
+            labelIndex,
+          )
+          const connectorLength = getPathLength(connectorTrace)
+          if (
+            connectorLength >= bestLength - EPS ||
+            tracePathCrossesAnyTrace(
+              connectorTrace,
+              this.traceMap,
+              label.globalConnNetId,
+            ) ||
+            doesPathCoincideWithTraces(connectorTrace, otherNetTraces)
+          ) {
+            continue
+          }
+
+          bestLength = connectorLength
+          bestCandidate = result
+          break
+        }
+        if (bestCandidate && bestLength <= branchDistance + EPS) break
+      }
+    }
+
+    if (bestCandidate) {
+      bestCandidate.selected = true
+    }
+    return bestCandidate
   }
 
   /**
