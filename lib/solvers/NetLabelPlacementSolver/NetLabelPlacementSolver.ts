@@ -73,6 +73,7 @@ export class NetLabelPlacementSolver extends BaseSolver {
   inputTraceMap: Record<MspConnectionPairId, SolvedTracePath>
 
   overlappingSameNetTraceGroups: Array<OverlappingSameNetTraceGroup>
+  groupCountByGlobalNet: Map<string, number>
 
   queuedOverlappingSameNetTraceGroups: Array<OverlappingSameNetTraceGroup>
 
@@ -93,6 +94,13 @@ export class NetLabelPlacementSolver extends BaseSolver {
 
     this.overlappingSameNetTraceGroups =
       this.computeOverlappingSameNetTraceGroups()
+    this.groupCountByGlobalNet = new Map()
+    for (const group of this.overlappingSameNetTraceGroups) {
+      this.groupCountByGlobalNet.set(
+        group.globalConnNetId,
+        (this.groupCountByGlobalNet.get(group.globalConnNetId) ?? 0) + 1,
+      )
+    }
 
     this.queuedOverlappingSameNetTraceGroups = [
       ...this.overlappingSameNetTraceGroups,

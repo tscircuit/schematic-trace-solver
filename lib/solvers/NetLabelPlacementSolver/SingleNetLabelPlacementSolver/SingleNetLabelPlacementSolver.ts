@@ -78,6 +78,7 @@ export class SingleNetLabelPlacementSolver extends BaseSolver {
       | "text-collision"
       | "parallel-to-segment"
     hostSegIndex: number
+    hostTrace?: SolvedTracePath
   }> = []
 
   constructor(params: {
@@ -313,6 +314,7 @@ export class SingleNetLabelPlacementSolver extends BaseSolver {
                 orientation,
                 status: "trace-collision",
                 hostSegIndex: si,
+                hostTrace: curr,
               })
               continue
             }
@@ -390,6 +392,43 @@ export class SingleNetLabelPlacementSolver extends BaseSolver {
 
     this.failed = true
     this.error = "Could not place net label without collisions"
+  }
+
+  getTraceCollisionFallbackPlacement(
+    constrainedOrientations: FacingDirection[],
+  ): NetLabelPlacement | null {
+    if (constrainedOrientations.length === 0) return null
+
+    // Only emit a seed outside the net's constrained orientations so
+    // AvailableNetOrientationSolver is guaranteed to relocate it via a
+    // collision-free connector stub into open space.
+    const chosen = this.testedCandidates.find(
+      (candidate) =>
+        candidate.status === "trace-collision" &&
+        candidate.hostTrace &&
+        !constrainedOrientations.includes(candidate.orientation),
+    )
+    if (!chosen) return null
+    const hostTrace = chosen.hostTrace!
+
+    return {
+      globalConnNetId: this.overlappingSameNetTraceGroup.globalConnNetId,
+      dcConnNetId: hostTrace.dcConnNetId,
+      netId: this.overlappingSameNetTraceGroup.netId,
+      netLabelText: this.overlappingSameNetTraceGroup.netLabelText,
+      mspConnectionPairIds: [hostTrace.mspPairId],
+      pinIds: [hostTrace.pins[0].pinId, hostTrace.pins[1].pinId],
+      orientation: chosen.orientation,
+      anchorPoint: chosen.anchor,
+      width: chosen.width,
+      height: chosen.height,
+      center: getCenterFromAnchor(
+        chosen.anchor,
+        chosen.orientation,
+        chosen.width,
+        chosen.height,
+      ),
+    }
   }
 
   override visualize(): GraphicsObject {
