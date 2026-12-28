@@ -1,3 +1,4 @@
+import type { PinId } from "lib/types/InputProblem"
 import type { Point } from "@tscircuit/math-utils"
 import { getSegmentIntersection } from "@tscircuit/math-utils/line-intersections"
 import { moveAttachedLabelsToReroutedTrace } from "lib/solvers/Example28Solver/labelMovement"
@@ -19,6 +20,7 @@ import {
 } from "./pathIntersectsAnyNetLabel"
 
 interface CollapseSameNetCyclesInput {
+  multiPinNetPinIds?: ReadonlySet<PinId>
   traces: SolvedTracePath[]
   netLabelPlacements: NetLabelPlacement[]
 }
@@ -30,6 +32,7 @@ interface PathCrossing {
 }
 
 interface CycleCollapseCandidate {
+  originalTrace: SolvedTracePath
   tracePath: Point[]
   netLabelPlacements: NetLabelPlacement[]
   netVisibleLength: number
@@ -217,8 +220,10 @@ const getBestCycleCollapseCandidate = ({
   targetTrace,
   traces,
   netLabelPlacements,
+  multiPinNetPinIds,
 }: {
   targetTrace: SolvedTracePath
+  multiPinNetPinIds?: ReadonlySet<PinId>
   traces: SolvedTracePath[]
   netLabelPlacements: NetLabelPlacement[]
 }): CycleCollapseCandidate | null => {
@@ -226,27 +231,45 @@ const getBestCycleCollapseCandidate = ({
     (trace) => trace.globalConnNetId === targetTrace.globalConnNetId,
   )
   const baselineNetVisibleLength = getVisibleTraceLength(sameNetTraces)
-  const baselineTargetVisibleLength = getVisibleTraceLength([targetTrace])
   let bestCandidate: CycleCollapseCandidate | null = null
 
-  const considerTracePath = (tracePath: Point[]) => {
-    const candidateTrace = { ...targetTrace, tracePath }
+  const considerTracePath = (
+    tracePath: Point[],
+    originalTrace = targetTrace,
+    retainedTrace?: SolvedTracePath,
+  ) => {
+    const candidateTrace = { ...originalTrace, tracePath }
     const candidateTargetVisibleLength = getVisibleTraceLength([candidateTrace])
     if (
       candidateTargetVisibleLength >
-      baselineTargetVisibleLength + TRACE_LENGTH_EPSILON
+      getVisibleTraceLength([originalTrace]) + TRACE_LENGTH_EPSILON
     ) {
       return
     }
+    // A third branch can end in the middle of the side we would discard.
+    if (
+      retainedTrace &&
+      sameNetTraces.some((other) => {
+        if (other === originalTrace || other === retainedTrace) return false
+        return [other.tracePath[0], other.tracePath.at(-1)].some(
+          (point) =>
+            point &&
+            tracePathContainsPoint(originalTrace.tracePath, point) &&
+            !tracePathContainsPoint(tracePath, point) &&
+            !tracePathContainsPoint(retainedTrace.tracePath, point),
+        )
+      })
+    )
+      return
     const candidateNetLabelPlacements = getNetLabelPlacementsForCycleCollapse({
-      targetTrace,
+      targetTrace: originalTrace,
       tracePath,
       netLabelPlacements,
     })
     if (!candidateNetLabelPlacements) return
 
     const candidateNetTraces = sameNetTraces.map((trace) => {
-      if (trace.mspPairId === targetTrace.mspPairId) return candidateTrace
+      if (trace === originalTrace) return candidateTrace
       return trace
     })
     const netVisibleLength = getVisibleTraceLength(candidateNetTraces)
@@ -254,6 +277,7 @@ const getBestCycleCollapseCandidate = ({
       return
     }
     const candidate: CycleCollapseCandidate = {
+      originalTrace,
       tracePath,
       netLabelPlacements: candidateNetLabelPlacements,
       netVisibleLength,
@@ -302,7 +326,28 @@ const getBestCycleCollapseCandidate = ({
         donorPath,
         crossing,
       })
-      considerTracePath(tracePath)
+      if (!multiPinNetPinIds?.has(sharedPin.pinId)) {
+        considerTracePath(tracePath)
+        continue
+      }
+      considerTracePath(tracePath, targetTrace, donorTrace)
+      // On a multi-pin net a third wire may already continue one side of
+      // the loop. Compare both ways around this crossing before trimming
+      // shared stubs, otherwise trace order can leave a jog in that rail.
+      considerTracePath(
+        buildCollapsedCyclePath({
+          targetTrace: donorTrace,
+          targetPath: donorPath,
+          donorPath: targetPath,
+          crossing: {
+            intersectionPoint: crossing.intersectionPoint,
+            targetSegmentIndex: crossing.donorSegmentIndex,
+            donorSegmentIndex: crossing.targetSegmentIndex,
+          },
+        }),
+        donorTrace,
+        targetTrace,
+      )
     }
   }
 
@@ -310,6 +355,7 @@ const getBestCycleCollapseCandidate = ({
 }
 
 export const collapseSameNetCycles = ({
+  multiPinNetPinIds,
   traces,
   netLabelPlacements,
 }: CollapseSameNetCyclesInput) => {
@@ -322,6 +368,7 @@ export const collapseSameNetCycles = ({
     const targetTrace = outputTraces[traceIndex]!
     const candidate = getBestCycleCollapseCandidate({
       targetTrace,
+      multiPinNetPinIds,
       traces: outputTraces,
       netLabelPlacements: outputNetLabelPlacements,
     })
@@ -330,8 +377,8 @@ export const collapseSameNetCycles = ({
       continue
     }
 
-    outputTraces[traceIndex] = {
-      ...targetTrace,
+    outputTraces[outputTraces.indexOf(candidate.originalTrace)] = {
+      ...candidate.originalTrace,
       tracePath: candidate.tracePath,
     }
     outputNetLabelPlacements = candidate.netLabelPlacements
