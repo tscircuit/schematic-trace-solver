@@ -1677,7 +1677,9 @@ export const alignSameNetJunctions = ({
 
   // Shared-stub collapse can remove the common pin from one trace path, so
   // collapse cycles while both paths still expose their shared endpoint.
+  const multiPinNetPinIds = getMultiPinNetPinIds(inputProblem)
   const cycleCollapse = collapseSameNetCycles({
+    multiPinNetPinIds,
     traces: outputTraces,
     netLabelPlacements: outputNetLabelPlacements,
   })
@@ -1703,7 +1705,7 @@ export const alignSameNetJunctions = ({
     traces: shortened.traces,
     netLabelPlacements: cycleCollapse.netLabelPlacements,
     netLabelConnectorTraceIds,
-    multiPinNetPinIds: getMultiPinNetPinIds(inputProblem),
+    multiPinNetPinIds,
   })
   outputNetLabelPlacements = cycleCollapse.netLabelPlacements
 

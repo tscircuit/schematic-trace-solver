@@ -182,3 +182,89 @@ test("does not lengthen a trace to reuse shared donor geometry", () => {
 
   expect(result.traces[0]).toEqual(traces[0])
 })
+
+// The incoming wire already continues a straight rail. Both sides of
+// the small loop are legal paths from the shared pin to the crossing.
+const sharedRail = () => [
+  createTraceFixture({
+    mspPairId: "trunk",
+    pinIds: ["shared", "load"],
+    tracePath: [
+      { x: 1, y: 2 },
+      { x: 0.6, y: 2 },
+      { x: 0.6, y: 0 },
+      { x: 1, y: 0 },
+    ],
+  }),
+  createTraceFixture({
+    mspPairId: "supply",
+    pinIds: ["source", "shared"],
+    tracePath: [
+      { x: 0.6, y: 3 },
+      { x: 0.6, y: 2 },
+      { x: 1, y: 2 },
+    ],
+  }),
+  createTraceFixture({
+    mspPairId: "return",
+    pinIds: ["return", "shared"],
+    tracePath: [
+      { x: -1, y: 1.6 },
+      { x: 0.8, y: 1.6 },
+      { x: 0.8, y: 2 },
+      { x: 1, y: 2 },
+    ],
+  }),
+]
+
+for (const reverse of [false, true]) {
+  test(`compares both sides of a shared pin loop (reversed: ${reverse})`, () => {
+    const traces = sharedRail()
+    if (reverse) {
+      traces.reverse()
+      for (const t of traces) {
+        t.tracePath.reverse()
+        t.pins.reverse()
+        t.pinIds.reverse()
+      }
+    }
+    const before = structuredClone(traces)
+    const result = collapseSameNetCycles({
+      traces,
+      netLabelPlacements: [],
+      multiPinNetPinIds: new Set(["shared"]),
+    })
+    expect(result.collapsedCycleCount).toBe(1)
+    expect(getVisibleTraceLength(result.traces)).toBeCloseTo(5.4, 6)
+    expect(getVisibleTraceSegmentCount(result.traces)).toBe(4)
+    expect(result.traces.find((t) => t.mspPairId === "trunk")).toEqual(
+      before.find((t) => t.mspPairId === "trunk"),
+    )
+    expect(traces).toEqual(before)
+  })
+}
+
+for (const reverse of [false, true]) {
+  test(`retains a tapped leg of the loop (reversed: ${reverse})`, () => {
+    const traces = sharedRail()
+    const tap = { x: 0.8, y: 1.8 }
+    const original = structuredClone(traces[2])
+    traces.push(
+      createTraceFixture({
+        mspPairId: "tap",
+        pinIds: ["tap", "outside"],
+        tracePath: [tap, { x: 1.2, y: 1.8 }],
+      }),
+    )
+    if (reverse) traces.reverse()
+    const result = collapseSameNetCycles({
+      traces,
+      netLabelPlacements: [],
+      multiPinNetPinIds: new Set(["shared"]),
+    })
+    expect(result.collapsedCycleCount).toBe(1)
+    expect(result.traces.find((t) => t.mspPairId === "return")).toEqual(
+      original,
+    )
+  })
+}
